@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.3.1 - Reimplementation Specification
+# Test-FreeSstpServers v16.4.0 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.3.1` |
-| Document version | `1.6` |
-| Date | 2026-11-21 |
-| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, and the v16.3.1 plain-host-list clipboard parser |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.4.0` |
+| Document version | `1.7` |
+| Date | 2026-12-03 |
+| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, and the v16.4.0 normal-launcher top-N prompt |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 4,545 lines, 226,428 bytes |
+| Reference size | 4,551 lines, 226,900 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4 and the normal launchers use that list as the only source.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4 and the normal launchers use that list as the only source; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7.
 
 ### Normative language
 
@@ -812,7 +812,7 @@ After merge and port filtering:
 | `-Username` | string | — | `vpn` | VPN username for new profiles and fallback. |
 | `-Password` | string | — | `vpn` | VPN password. |
 | `-OutputCsv` | string | — | `''` | Results CSV path; empty = `sstp_test_results_<timestamp>.csv` next to the script. |
-| `-AddBestVpnCount` | int | 0–20 | `3` | Number of best confirmed servers to install. 0 disables. |
+| `-AddBestVpnCount` | int | 0-20 | `3` | Number of best confirmed servers to install. 0 disables. The normal launchers prompt for it. |
 
 ### 5.5. Existing-profile parameters
 
@@ -2305,6 +2305,17 @@ for srv in confirmed (already sorted by SelectionScore):
 - Internal dedupe is by `host:port`.
 - If none are available → warning: "No confirmed working server was found. Nothing was added...".
 - `AddBestVpnCount=0` disables the entire section.
+
+**Normal-launcher prompt.** `Run-Normal.cmd` and `Run-v16_1-NORMAL-RUN.cmd` request the count after elevation and before the script starts:
+
+```text
+Number of top servers to add to Windows VPN (0-20) [default 3]:
+```
+
+- Empty input selects `3`.
+- A whole number from `0` through `20` is accepted as `-AddBestVpnCount`.
+- Invalid input prints a warning and falls back to `3` without starting an interactive retry loop.
+- The prompt belongs to the launcher, not the script. Direct script runs and command lines that pass `-AddBestVpnCount` do not prompt, so non-interactive automation is preserved.
 
 ### 9.8. New profile naming
 

@@ -1,3 +1,8 @@
+# v16.4.0: v16.3.1 + an interactive top-N prompt in the normal launchers.
+#      - Run-Normal.cmd and Run-v16_1-NORMAL-RUN.cmd now ask how many top
+#        confirmed servers to add. Pressing Enter accepts the default 3;
+#        any whole number from 0 through 20 is accepted. Direct script runs
+#        and existing -AddBestVpnCount command lines are unchanged.
 # v16.3.1: v16.3.0 + clipboard parsing for plain host lists.
 #      - The clipboard path now accepts newline-separated host / host:port
 #        lists such as the Delta-Kronecker sstp_hosts.txt file, not only
@@ -287,7 +292,8 @@
     and internet download were verified are added. New profiles are named
     "<country> - <host>" (plus -p<port> for non-443 endpoints). Existing profiles
     with the same name or the same host:port are skipped. New profiles keep
-    -Username/-Password.
+    -Username/-Password. The normal launchers prompt for this value after
+    elevation; press Enter there to accept the default 3.
 
 .PARAMETER UseClipboard
     Read the server list from text copied from the browser instead of downloading
@@ -466,7 +472,7 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.3.1
+    Version  : v16.4.0
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
     Balanced or Latency; the console table and Windows-profile selection use

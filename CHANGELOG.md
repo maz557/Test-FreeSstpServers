@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.4.0] - 2026-12-03
+
+### Added
+
+- `Run-Normal.cmd` and the root `Run-v16_1-NORMAL-RUN.cmd` now ask how many
+  top confirmed servers to add after elevation. Pressing Enter accepts the
+  default `3`; whole numbers from `0` through `20` are accepted, and an invalid
+  value falls back to `3` with a warning.
+
+### Changed
+
+- The prompt lives in the launchers, not in the engine. Direct script runs and
+  existing `-AddBestVpnCount` command lines do not prompt, so scheduled and
+  other non-interactive runs keep their previous behavior.
+
+### Compatibility
+
+- No new parameters; the script still has 42 parameters.
+- The script default for `-AddBestVpnCount` remains `3`, and `0` still disables
+  profile installation.
+- CSV schemas, status strings, ranking, clipboard parsing, retention behavior,
+  and deletion safety rules are unchanged.
+
 ## [16.3.1] - 2026-11-21
 
 ### Fixed
@@ -192,6 +215,7 @@ semantic versioning for its public releases.
   source, merge by host:port, source-PING shortlist, real tunnel latency,
   partial-download speed samples, ranking, and top-N profile installation.
 
+[16.4.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.0
 [16.3.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.3.1
 [16.3.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.3.0
 [16.2.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.2.1

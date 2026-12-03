@@ -1,6 +1,6 @@
 # Testing and Acceptance Guide
 
-> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.3.1` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.4.0` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
 
 ---
 
@@ -141,6 +141,7 @@ Scenarios:
 | Speed-ranked decline | `TOP N` then Enter at final prompt | All candidates `NOT_REMOVED_BY_USER_CHOICE`; no deletion |
 | Clipboard plain host list | Delta-Kronecker `sstp_hosts.txt` copied to the clipboard | All published servers parsed (103 at the time of writing); `#` comments and `=== Country ===` headers handled; no primary/extra fetch with `-NoExtraSource` |
 | Clipboard HTML table | Browser-copied ipspeed.info table | Existing table parser still wins; plain-list fallback does not add navigation links |
+| Normal launcher count prompt | Press Enter at the save-count prompt | `-AddBestVpnCount 3` is passed; exactly the top 3 confirmed servers are eligible for installation |
 
 ---
 
@@ -188,9 +189,14 @@ Run these on a VM or a disposable test machine with Administrator access.
 | I36 | `-VerifyExisting -KeepBestExisting` + Enter at the retention prompt + Enter at the final prompt | `TOP 3` selected; removal plan shown; no deletion; every candidate `NOT_REMOVED_BY_USER_CHOICE` |
 | I37 | `-VerifyExisting -KeepBestExisting` + Enter at the retention prompt + `YES` | `TOP 3` kept; other working profiles removed; rejected profiles removed; CSV remains 45 columns |
 | I38 | `-VerifyExisting -KeepBestExisting` with fewer than 3 ranked profiles + Enter | Default behaves as `ALL`; no working profile is offered for removal |
-| I39 | Copy the Delta-Kronecker `sstp_hosts.txt` list, then run the normal launcher | All published servers parsed from the clipboard; the primary and VPN Gate sources are not contacted; `-PortMode All` tests the copied list |
+| I39 | Copy the Delta-Kronecker `sstp_hosts.txt` list, then run the normal launcher | All published servers parsed from the clipboard; the primary and VPN Gate sources are not contacted; the launcher's configured port mode (`Non443` in both repository launchers) tests the copied list |
 | I40 | `-UseClipboard -NoExtraSource -ListOnly` with a plain host list in the clipboard | Snapshot CSV contains the clipboard endpoints; no HTTP request is made to the primary or VPN Gate source |
 | I41 | `-UseClipboard -NoExtraSource` with an empty or unrelated clipboard | Warning; the primary URL is tried as a fallback; VPN Gate is skipped |
+| I42 | Run `Run-Normal.cmd` or `Run-v16_1-NORMAL-RUN.cmd` and press Enter at the count prompt | The prompt shows default 3; the script receives `-AddBestVpnCount 3`; at most 3 confirmed profiles are added |
+| I43 | Run a normal launcher and enter `5` at the count prompt | The script receives `-AddBestVpnCount 5`; at most 5 confirmed profiles are added |
+| I44 | Run a normal launcher and enter `0` at the count prompt | The script receives `-AddBestVpnCount 0`; the profile-installation phase is disabled |
+| I45 | Run a normal launcher and enter an invalid value (`21`, `abc`, or `TOP 5`) | Warning is printed, the value falls back to 3, and no prompt loop starts |
+| I46 | Run the script directly with `-AddBestVpnCount 5` | No launcher prompt appears; the explicit value is used |
 
 > **Important:** I25 encodes the v16.1.1 partial-download rule. A partial download that produced real bytes is accepted. Do not require the full requested transfer.
 
@@ -274,6 +280,7 @@ The exact column names and order are listed in Section 9 of [SPECIFICATION.md](S
 - [ ] Duplicate profiles are not created.
 - [ ] New profile names combine the country and host, with `Unknown` as the country fallback and `-p<port>` for non-443 endpoints.
 - [ ] A port-443-only final fallback list asks before overriding `-PortMode Non443`.
+- [ ] The normal launchers prompt for the save count after elevation (default `3`, valid `0`-`20`); invalid input falls back to `3`, and direct script runs with `-AddBestVpnCount` do not prompt.
 - [ ] Credentials never appear in CSV output or logs.
 - [ ] Unit and integration tests pass.
 - [ ] CSV headers match the reference.
@@ -346,6 +353,10 @@ Run these in order on a test machine. Stop at the first failure.
 ```powershell
 # 1. Help must work in a normal shell (no elevation required).
 .\Test-FreeSstpServers_v16_1.ps1 -Help
+
+# 1b. Normal launcher prompt: run either normal .cmd launcher with a copied list.
+#     Press Enter to use the default 3, or enter 0-20 at the prompt.
+#     Confirm the printed plan uses the chosen count before the VPN tests start.
 
 # 2. Inventory only: no dial, no changes.
 .\Test-FreeSstpServers_v16_1.ps1 -ListExisting

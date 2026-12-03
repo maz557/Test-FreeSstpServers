@@ -1,10 +1,10 @@
-# Test-FreeSstpServers v16.3.1
+# Test-FreeSstpServers v16.4.0
 
 > **Authorship.** I designed and tested this program; AI wrote the code under my direction. The behavior contract is documented in [the specification](docs/SPECIFICATION.md), and the [porting guide](docs/PORTING.md) plus the [AI porting prompt](docs/PORTING-PROMPT.md) explain how to reimplement it in other programming languages.
 
 A safety-first PowerShell tool for Windows that discovers free SSTP VPN servers, proves that they actually carry traffic, measures real tunnel latency and download speed, and installs the best working endpoints as Windows VPN profiles. It can also audit and clean up existing SSTP profiles without guessing.
 
-Version 16.3.1 fixes clipboard handling for plain host lists: the normal run now accepts copied `host[:port]` lists such as the Delta-Kronecker `sstp_hosts.txt` file, and the normal launcher uses that list as the only source. The v16.3.0 `TOP 3` retention default, the v16.2.1 RAS 645 credential fallback, and the v16.2.0 speed-ranked retention are unchanged.
+Version 16.4.0 adds an interactive count prompt to the normal launchers. After elevation, press Enter to add the top 3 confirmed servers, or enter another whole number from 0 through 20. The v16.3.1 clipboard parsing for plain host lists, the v16.3.0 `TOP 3` retention default, the v16.2.1 RAS 645 credential fallback, and the v16.2.0 speed-ranked retention are unchanged.
 
 ---
 
@@ -37,7 +37,7 @@ Version 16.3.1 fixes clipboard handling for plain host lists: the normal run now
 - Creates a temporary per-user SSTP profile for each candidate and verifies that Windows stored the expected host and port before dialing.
 - Dials with `rasdial`, verifies that the public IP actually changed, measures ICMP/TCP latency through the tunnel, and measures download speed through the tunnel.
 - Ranks results with normalized speed and latency scores (`Speed`, `Balanced`, or `Latency`).
-- Adds the top N confirmed servers to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook.
+- Adds the top N confirmed servers to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook. The normal launchers ask for N (0-20) after elevation, with 3 as the default.
 - Inventories existing per-user and AllUser VPN profiles, including duplicate-name and split-tunneling detection.
 - Tests existing SSTP profiles with the same route, latency, and speed measurements, then produces an `ACCEPT` / `REJECT` / `INCONCLUSIVE` verdict.
 - Retries an existing-profile dial once with the configured username and password when Windows returns RAS 645/691/649 on the stored credentials, instead of ending the test before the speed measurement.
@@ -89,10 +89,12 @@ The repository also includes double-click launchers that request elevation autom
 
 | Launcher | What it does |
 |---|---|
-| `Run-Normal.cmd` | Clipboard list only (plain host lists supported), `Non443`, 30 servers, add top 3 |
+| `Run-Normal.cmd` | Clipboard list only (plain host lists supported), `Non443`, 30 servers; asks for the top count (0-20, default 3) |
 | `Run-ListExisting.cmd` | Inventory only; no dial, no change |
 | `Run-ReportOnly.cmd` | Existing-profile test with `-ReportOnly` |
 | `Run-ApplyRemovals.cmd` | Existing-profile test with speed-ranked `ALL` / `TOP N` retention (default `TOP 3`) and controlled removal after `YES` |
+
+The normal launcher asks for the save count after elevation. Press Enter to keep the default `3`, or enter a whole number from 0 through 20. An invalid value falls back to 3. Direct script runs that pass `-AddBestVpnCount` do not prompt, so scheduled and other non-interactive runs keep their existing behavior.
 
 ## Modes
 
@@ -223,7 +225,7 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 | `-SpeedSamples` | `1` | Download samples per server (1–5) |
 | `-SpeedDownloadBytes` | `10000000` | Bytes requested per sample |
 | `-RankMode` | `Balanced` | `Speed`, `Balanced` (70/30), or `Latency` |
-| `-AddBestVpnCount` | `3` | Number of confirmed servers to install; `0` disables |
+| `-AddBestVpnCount` | `3` | Number of confirmed servers to install; `0` disables. The normal launchers prompt for this value. |
 | `-VerifyExisting` | off | Standalone existing-profile verification |
 | `-KeepBestExisting` | off | With `-VerifyExisting`, rank working profiles by speed and keep `TOP 3` by default (`ALL` / `TOP N` available) |
 | `-PruneFirst` | off | Verify existing profiles, then run normally |
