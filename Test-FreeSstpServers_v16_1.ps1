@@ -1,3 +1,9 @@
+# v16.4.1: v16.4.0 + the normal-launcher source fallback chain.
+#      - When the clipboard yields no usable list, the normal launchers now
+#        try the primary source, then the VPN Gate source, then the final plain
+#        host list before showing the interactive source prompt.
+#      - A valid clipboard list remains authoritative and skips network
+#        sources, preserving the v16.3.1 clipboard-only behavior.
 # v16.4.0: v16.3.1 + an interactive top-N prompt in the normal launchers.
 #      - Run-Normal.cmd and Run-v16_1-NORMAL-RUN.cmd now ask how many top
 #        confirmed servers to add. Pressing Enter accepts the default 3;
@@ -7,9 +13,10 @@
 #      - The clipboard path now accepts newline-separated host / host:port
 #        lists such as the Delta-Kronecker sstp_hosts.txt file, not only
 #        HTML tables and VPN Gate text.
-#      - The normal launchers pass -NoExtraSource so a valid clipboard list is
-#        used alone; if the clipboard is unusable, the primary URL is still
-#        tried as a fallback.
+#      - The normal launchers passed -NoExtraSource so a valid clipboard list
+#        was used alone; if the clipboard was unusable, the primary URL was
+#        still tried as a fallback. v16.4.1 removes that switch and adds the
+#        full source fallback chain.
 # v16.3.0: v16.2.1 + TOP 3 as the default retention selection.
 #      - Pressing Enter at the retention prompt now keeps the three fastest
 #        working profiles. The final removal plan still requires the exact
@@ -172,7 +179,10 @@
 
 .PARAMETER NoExtraSource
     Do not fetch or merge -ExtraSourceUrl or -FinalFallbackUrl. Useful for a
-    primary-only run or when the machine has no access to the supplementary site.
+    primary-only run, or to skip the supplementary and final sources when
+    combined with -UseClipboard. A usable clipboard list is still authoritative;
+    an empty or unusable clipboard falls back to the primary -Url. The normal
+    launchers do not pass this switch.
 
 .PARAMETER ExtraSourceOnly
     Use only the URLs supplied in -ExtraSourceUrl (default: the VPN Gate mirror)
@@ -300,10 +310,13 @@
     the page. Plain newline-separated host lists (host or host:port, with optional
     '#' comments and '=== Country ===' sections) are supported, including the
     Delta-Kronecker sstp_hosts.txt list. On a table page, wait for the table, then
-    press Ctrl+A and Ctrl+C. If the clipboard is empty, unreadable, or holds no
-    recognizable server rows, the primary -Url is fetched next. The supplementary
-    -ExtraSourceUrl source(s) are merged unless -NoExtraSource is specified, and if
-    everything is still empty the -FinalFallbackUrl host list is tried last.
+    press Ctrl+A and Ctrl+C. A usable clipboard list is authoritative and skips
+    the network sources. If the clipboard is empty, unreadable, or holds no
+    recognizable server rows, the primary -Url is fetched first, then the
+    supplementary -ExtraSourceUrl source(s), then the -FinalFallbackUrl host list.
+    The chain stops at the first source that yields servers. The normal launchers
+    rely on this order and show the interactive source prompt only when every
+    source is empty.
 
 .PARAMETER ListOnly
     Retrieve, filter, sort, and save the server-list snapshot, then exit without
@@ -414,16 +427,18 @@
 .EXAMPLE
     .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 10
 
-    Typical run: parse a copied list, merge the VPN Gate supplementary source,
-    keep non-443 servers, test the 10 lowest-PING candidates, and add the top 3
-    verified servers to Windows VPN.
+    Typical run: a valid copied list is used alone; if the clipboard is empty or
+    unusable, the primary source, VPN Gate, and final host list are tried in
+    order. Keep non-443 servers, test the 10 lowest-PING candidates, and add the
+    top 3 verified servers to Windows VPN.
 
 .EXAMPLE
     .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -NoExtraSource -PortMode Non443 -MaxServers 10
 
-    Same run, but use only the clipboard list and skip the VPN Gate source.
-    Plain newline-separated host lists such as the Delta-Kronecker
-    sstp_hosts.txt file are accepted.
+    Same run, but skip the VPN Gate and final-fallback sources. A usable
+    clipboard list is used alone; if it is empty or unusable, the primary -Url
+    is still tried. Plain newline-separated host lists such as the
+    Delta-Kronecker sstp_hosts.txt file are accepted.
 
 .EXAMPLE
     .\Test-FreeSstpServers_v16_1.ps1 -ExtraSourceUrl 'http://v-dot-pn-ams2.opengw.net:34637/en/' -ListOnly
@@ -472,7 +487,7 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.4.0
+    Version  : v16.4.1
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
     Balanced or Latency; the console table and Windows-profile selection use
@@ -3592,9 +3607,17 @@ if ($FinalFallbackOnly) {
 } elseif (-not [string]::IsNullOrWhiteSpace($ServerListCsv)) {
     Write-Host 'CSV snapshot mode: the saved list will be used as-is; no web source will be fetched.' -ForegroundColor Cyan
 } elseif ($extraUrls.Count -gt 0) {
-    Write-Host ("Supplementary source(s) enabled: {0}" -f ($extraUrls -join ', ')) -ForegroundColor Cyan
+    if ($UseClipboard) {
+        Write-Host ("Supplementary source(s) available as fallback: {0}" -f ($extraUrls -join ', ')) -ForegroundColor Cyan
+    } else {
+        Write-Host ("Supplementary source(s) enabled: {0}" -f ($extraUrls -join ', ')) -ForegroundColor Cyan
+    }
 } else {
-    Write-Host 'Supplementary sources are disabled; only the primary list will be used.' -ForegroundColor DarkGray
+    if ($UseClipboard) {
+        Write-Host 'Supplementary sources are disabled; the clipboard or primary list will be used.' -ForegroundColor DarkGray
+    } else {
+        Write-Host 'Supplementary sources are disabled; only the primary list will be used.' -ForegroundColor DarkGray
+    }
 }
 
 if ($FinalFallbackOnly) {
@@ -3660,10 +3683,14 @@ if ($FinalFallbackOnly) {
         }
     }
 
-    # Stage 3: always merge the supplementary source(s) unless -NoExtraSource
-    # removed them, so one failing source never leaves the run with no data.
-    $extraErrors = @(Merge-ExtraServerSources -Target $allLists -Urls $extraUrls)
-    if ($extraErrors.Count -gt 0) { $lastFetchError = ($extraErrors -join ' | ') }
+    # Stage 3: strict fallback. A valid clipboard list is authoritative, and
+    # the supplementary source(s) are tried only when both the clipboard and
+    # the primary source produced nothing. This keeps the normal launchers
+    # moving through the source order without merging unrelated lists.
+    if ($clipboardServers -eq 0 -and $allLists.Count -eq 0) {
+        $extraErrors = @(Merge-ExtraServerSources -Target $allLists -Urls $extraUrls)
+        if ($extraErrors.Count -gt 0) { $lastFetchError = ($extraErrors -join ' | ') }
+    }
 
     $servers = @(Merge-SstpServerLists -Lists @($allLists))
     if ($servers.Count -gt 0) {

@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.4.0 - Reimplementation Specification
+# Test-FreeSstpServers v16.4.1 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.4.0` |
-| Document version | `1.7` |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.4.1` |
+| Document version | `1.8` |
 | Date | 2026-12-03 |
-| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, and the v16.4.0 normal-launcher top-N prompt |
+| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, and the v16.4.1 normal-launcher source fallback chain |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 4,551 lines, 226,900 bytes |
+| Reference size | 4,578 lines, 228,512 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4 and the normal launchers use that list as the only source; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail.
 
 ### Normative language
 
@@ -643,13 +643,23 @@ Rules:
 | Mode | Sources used |
 |---|---|
 | Default | `Url` + all `ExtraSourceUrl` entries |
-| `-NoExtraSource` | Only `Url`; final fallback is also disabled |
+| `-NoExtraSource` | Skip `ExtraSourceUrl` and `FinalFallbackUrl`; the clipboard and primary `Url` still apply |
 | `-ExtraSourceOnly` | Only `ExtraSourceUrl`; no primary/clipboard/HTML/CSV/final |
 | `-FinalFallbackOnly` | Only `FinalFallbackUrl` |
 | `-ServerListCsv` | Only the CSV snapshot; no web source |
 | `-HtmlFile` | Local HTML + extra sources |
-| `-UseClipboard` | Clipboard (HTML, VPN Gate text, or plain host list); if empty/invalid, primary; then extra; then final |
+| `-UseClipboard` | Clipboard (HTML, VPN Gate text, or plain host list). A usable list is authoritative and no network source is contacted. If empty/invalid: primary, then extra, then final; stop at the first source that yields servers. |
 | `-ListOnly` | Normal acquisition, then exit |
+
+**Normal-launcher fallback order.** `Run-Normal.cmd` and `Run-v16_1-NORMAL-RUN.cmd` invoke the script with `-UseClipboard` and without `-NoExtraSource`. Source acquisition proceeds in this order:
+
+1. A usable clipboard list. It is authoritative; no network source is contacted.
+2. The primary `-Url` page, if the clipboard produced nothing.
+3. The supplementary `-ExtraSourceUrl` entries (VPN Gate by default), if the primary also produced nothing.
+4. The final `-FinalFallbackUrl` plain host list, if the supplementary source also produced nothing.
+5. Only if every source produced no servers, the interactive `V` / `C` / `H` / `Q` prompt.
+
+The chain MUST stop at the first source that yields servers. A failure in one source MUST NOT skip the next source. `-NoExtraSource` remains an explicit opt-out for direct calls, but the normal launchers do not use it.
 
 **Important:** if `-UseClipboard` is combined with `-ServerListCsv`, the CSV wins because the clipboard branch requires an empty `ServerListCsv`.
 
@@ -2314,8 +2324,9 @@ Number of top servers to add to Windows VPN (0-20) [default 3]:
 
 - Empty input selects `3`.
 - A whole number from `0` through `20` is accepted as `-AddBestVpnCount`.
-- Invalid input prints a warning and falls back to `3` without starting an interactive retry loop.
+- Invalid input prints a warning and falls back to `3` without starting an interactive retry loop. Shell metacharacters (`&`, `|`, `>`, and similar) are invalid input and MUST NOT be executed.
 - The prompt belongs to the launcher, not the script. Direct script runs and command lines that pass `-AddBestVpnCount` do not prompt, so non-interactive automation is preserved.
+- The source fallback order in Section 4.7 runs before the script's own interactive `V` / `C` / `H` / `Q` source prompt. The source prompt appears only when the clipboard, primary, supplementary, and final sources all fail.
 
 ### 9.8. New profile naming
 

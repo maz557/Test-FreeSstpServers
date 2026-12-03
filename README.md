@@ -1,10 +1,10 @@
-# Test-FreeSstpServers v16.4.0
+# Test-FreeSstpServers v16.4.1
 
 > **Authorship.** I designed and tested this program; AI wrote the code under my direction. The behavior contract is documented in [the specification](docs/SPECIFICATION.md), and the [porting guide](docs/PORTING.md) plus the [AI porting prompt](docs/PORTING-PROMPT.md) explain how to reimplement it in other programming languages.
 
 A safety-first PowerShell tool for Windows that discovers free SSTP VPN servers, proves that they actually carry traffic, measures real tunnel latency and download speed, and installs the best working endpoints as Windows VPN profiles. It can also audit and clean up existing SSTP profiles without guessing.
 
-Version 16.4.0 adds an interactive count prompt to the normal launchers. After elevation, press Enter to add the top 3 confirmed servers, or enter another whole number from 0 through 20. The v16.3.1 clipboard parsing for plain host lists, the v16.3.0 `TOP 3` retention default, the v16.2.1 RAS 645 credential fallback, and the v16.2.0 speed-ranked retention are unchanged.
+Version 16.4.1 makes the normal launchers try their server sources in order before asking you to choose. A usable clipboard list is used alone. If it is empty or unusable, the launcher falls back to the primary list, then the VPN Gate source, then the final plain host list, stopping at the first source that returns servers; the interactive source prompt appears only when every source is empty. The v16.4.0 save-count prompt (default 3), the v16.3.1 plain-host-list parsing, the v16.3.0 `TOP 3` retention default, the v16.2.1 RAS 645 credential fallback, and the v16.2.0 speed-ranked retention are unchanged.
 
 ---
 
@@ -30,6 +30,7 @@ Version 16.4.0 adds an interactive count prompt to the normal launchers. After e
 ## Features
 
 - Fetches free SSTP endpoints from the ipspeed.info table, a VPN Gate mirror, a local HTML capture, the clipboard (including plain `host[:port]` lists), a saved CSV snapshot, or a plain host list.
+- In the normal launchers, tries the clipboard first, then the primary list, the VPN Gate source, and the final plain host list before showing the interactive source prompt.
 - Parses FQDN, IPv4, and bracketed IPv6 endpoints with optional non-443 ports.
 - Merges duplicate endpoints, keeping the entry with the lower published PING.
 - Filters by port (`All`, `443`, `Non443`) and shortlists by the source PING, then by uptime.
@@ -73,13 +74,15 @@ cd C:\path\to\Test-FreeSstpServers
 # 4. Safest first maintenance run: test existing SSTP profiles, delete nothing.
 .\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -ReportOnly
 
-# 5. Normal test: use only the server list copied to the clipboard.
+# 5. Normal test: use the server list copied to the clipboard.
 #    Plain host lists such as Delta-Kronecker sstp_hosts.txt are supported.
+#    If the clipboard is empty or unusable, the primary list, VPN Gate, and
+#    final plain host list are tried in order before the source prompt.
 #    Non-443 ports only, at most 30 servers, install the best 3.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -NoExtraSource -PortMode Non443 -MaxServers 30 -AddBestVpnCount 3
+.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount 3
 ```
 
-On a fresh machine without a list to copy, run the normal test without `-UseClipboard` first; the script fetches the primary list automatically:
+On a fresh machine without a list to copy, the normal launcher falls back automatically. You can also run the script directly without `-UseClipboard`; it fetches the primary list immediately:
 
 ```powershell
 .\Test-FreeSstpServers_v16_1.ps1 -PortMode Non443 -MaxServers 10
@@ -89,12 +92,14 @@ The repository also includes double-click launchers that request elevation autom
 
 | Launcher | What it does |
 |---|---|
-| `Run-Normal.cmd` | Clipboard list only (plain host lists supported), `Non443`, 30 servers; asks for the top count (0-20, default 3) |
+| `Run-Normal.cmd` | Clipboard list first (plain host lists supported); if it is unusable, tries the primary, VPN Gate, and final fallback sources in order; `Non443`, 30 servers; asks for the top count (0-20, default 3) |
 | `Run-ListExisting.cmd` | Inventory only; no dial, no change |
 | `Run-ReportOnly.cmd` | Existing-profile test with `-ReportOnly` |
 | `Run-ApplyRemovals.cmd` | Existing-profile test with speed-ranked `ALL` / `TOP N` retention (default `TOP 3`) and controlled removal after `YES` |
 
-The normal launcher asks for the save count after elevation. Press Enter to keep the default `3`, or enter a whole number from 0 through 20. An invalid value falls back to 3. Direct script runs that pass `-AddBestVpnCount` do not prompt, so scheduled and other non-interactive runs keep their existing behavior.
+The normal launcher asks for the save count after elevation. Press Enter to keep the default `3`, or enter a whole number from 0 through 20. An invalid value, including shell metacharacters, falls back to 3 without being executed. Direct script runs that pass `-AddBestVpnCount` do not prompt, so scheduled and other non-interactive runs keep their existing behavior.
+
+The normal launcher also uses a fixed source fallback order. A valid clipboard list is authoritative and no network list is fetched. If the clipboard is empty or unusable, the script tries the primary `-Url` source, then the supplementary VPN Gate source, then the final plain host list, stopping at the first source that returns servers. The interactive `V` / `C` / `H` / `Q` prompt appears only if all of those sources fail.
 
 ## Modes
 
@@ -216,7 +221,7 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 |---|---|---|
 | `-Url` | `https://ipspeed.info/free-sstp.php` | Primary list page |
 | `-ExtraSourceUrl` | VPN Gate mirror | One or more supplementary sources |
-| `-UseClipboard` | off | Read the list from the clipboard; supports HTML tables, VPN Gate text, and plain `host[:port]` lists |
+| `-UseClipboard` | off | Read the list from the clipboard; supports HTML tables, VPN Gate text, and plain `host[:port]` lists. A usable list is authoritative; otherwise the primary, supplementary, and final sources are tried in order, stopping at the first success. |
 | `-ServerListCsv` | empty | Reuse a saved snapshot; no web fetch |
 | `-PortMode` / `-PortFilter` | `All` | `All`, `443`, or `Non443` |
 | `-MaxServers` | `0` (all) | Test only the first N candidates after sorting |

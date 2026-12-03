@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.4.1] - 2026-12-03
+
+### Fixed
+
+- The normal launchers no longer show the interactive source prompt before
+  trying their network sources. A usable clipboard list is still authoritative.
+  If the clipboard is empty or unrecognized, the script now tries the primary
+  `Url`, then the VPN Gate supplementary source, then the final plain host list,
+  and only then shows the `V` / `C` / `H` / `Q` prompt. The launchers no longer
+  pass `-NoExtraSource`, which had disabled the supplementary and final
+  fallbacks.
+- The launcher count validation no longer pipes the raw value through
+  `findstr`. A `pwsh` regular-expression check rejects shell metacharacters such
+  as `&`, `|`, and `>` without executing them, which matters because the
+  launcher runs elevated.
+
+### Changed
+
+- `-UseClipboard` now follows strict fallback semantics. A valid clipboard list
+  skips all network sources; an unusable clipboard tries the primary, then the
+  supplementary source, then the final fallback, and stops at the first source
+  that yields servers. Previously a direct `-UseClipboard` run could merge the
+  supplementary source even when the clipboard or primary list was usable.
+- Help text and examples describe the fallback order.
+
+### Compatibility
+
+- No new parameters; the script still has 42 parameters.
+- `-NoExtraSource` still disables the supplementary and final sources when used
+  explicitly. The normal launchers simply no longer use it.
+- CSV schemas, status strings, ranking, retention behavior, and deletion safety
+  rules are unchanged.
+
 ## [16.4.0] - 2026-12-03
 
 ### Added
@@ -215,6 +248,7 @@ semantic versioning for its public releases.
   source, merge by host:port, source-PING shortlist, real tunnel latency,
   partial-download speed samples, ranking, and top-N profile installation.
 
+[16.4.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.1
 [16.4.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.0
 [16.3.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.3.1
 [16.3.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.3.0
