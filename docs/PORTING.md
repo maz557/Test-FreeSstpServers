@@ -1,6 +1,6 @@
 # Porting Guide
 
-> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.4.1` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks.
+> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.5.0` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks.
 
 > **AI-assisted porting.** If you want an AI coding assistant to generate the port, use [PORTING-PROMPT.md](PORTING-PROMPT.md). It contains a copy-paste brief, phase prompts, and a definition-of-done checklist.
 
@@ -18,8 +18,8 @@ A port is successful when the observable behavior matches the reference script:
 - the same speed-ranked retention behavior (`ALL` / `TOP N`, default `TOP 3`) and the same `REMOVE_BY_CHOICE` exclusion rules;
 - the same existing-profile credential fallback on RAS 645/691/649;
 - the same clipboard parsing, including plain `host[:port]` lists, and the source fallback order: a valid clipboard list is authoritative; otherwise the primary, supplementary (VPN Gate), and final plain-host-list sources are tried in order before the interactive source prompt;
-- the same normal-launcher save-count prompt (default `3`, accepts `0`-`20`, invalid input falls back to `3`) without prompting direct script runs;
-- the same ranking and top-N selection.
+- the same post-results save-count behavior: the confirmed servers are shown sorted by `DownloadMbps` descending, then `-AddBestVpnCount -1` asks for the count (Enter = `3`, valid `0`-`20`, invalid input falls back to the default); direct runs that pass `0`-`20` do not prompt;
+- the same ranking and top-N selection, using the download-sorted order the user sees.
 
 Internal structure, concurrency for non-VPN work, and UI styling are free to change. The reference implementation is a single PowerShell script; a port SHOULD split it into modules.
 
@@ -188,7 +188,7 @@ A realistic estimate for one full-time developer with a Windows VM is 6–9 week
 | Clipboard treated as HTML-only | Plain newline-separated `host[:port]` lists, `#` comments, and `=== Country ===` sections must parse |
 | Fetching network sources despite a valid clipboard list | A valid clipboard list is authoritative; skip the primary, supplementary, and final sources |
 | Showing the source prompt before trying the fallback sources | With an unusable clipboard, try the primary, then VPN Gate, then the final plain host list; show `V` / `C` / `H` / `Q` only when all of them fail |
-| Prompting for the save count inside the engine | The prompt belongs to the normal launchers; direct script runs and `-AddBestVpnCount` command lines stay non-interactive |
+| Prompting for the save count before the test | Show the confirmed servers sorted by `DownloadMbps` descending, then prompt; `-AddBestVpnCount -1` selects the interactive mode, while direct runs that pass `0`-`20` stay non-interactive |
 | Working profiles removed by a ranking bug | Rank only ACCEPT records with `DownloadMbps != null`; keep INCONCLUSIVE, SKIPPED, and no-speed records; require the final exact `YES` |
 
 ---

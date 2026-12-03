@@ -1,3 +1,13 @@
+# v16.5.0: v16.4.1 + a post-results save-count prompt in the normal launchers.
+#      - The normal launchers no longer ask for the save count before the test.
+#        After the download results are displayed, fastest first, the script
+#        asks how many confirmed servers to add. Press Enter for the default 3,
+#        or type 0-20; 0 adds nothing.
+#      - -AddBestVpnCount accepts -1, which means "ask after the results". The
+#        normal launchers pass -1. The default remains 3, and direct runs that
+#        pass 0-20 stay non-interactive.
+#      - The confirmed-server table and the profiles added to Windows are now
+#        ordered by DownloadMbps descending, matching the prompt.
 # v16.4.1: v16.4.0 + the normal-launcher source fallback chain.
 #      - When the clipboard yields no usable list, the normal launchers now
 #        try the primary source, then the VPN Gate source, then the final plain
@@ -151,10 +161,14 @@
       4. Rank confirmed servers with -RankMode (default Balanced = 70% normalized
          download speed + 30% normalized measured latency).
       5. Save a full results CSV sorted by DownloadMbps descending.
-      6. Add the top -AddBestVpnCount confirmed servers to Windows as SSTP VPN
+      6. Show the confirmed servers sorted by DownloadMbps descending. With
+         -AddBestVpnCount -1 (used by the normal launchers), ask how many of the
+         fastest servers to add: Enter accepts 3, 0-20 is accepted, and 0 adds
+         nothing. Then add that many confirmed servers to Windows as SSTP VPN
          profiles named "<country> - <host>" (non-443 ports keep a -p<port>
-         suffix), skip entries whose name or host:port already exists, and store
-         -Username/-Password (default vpn/vpn) in the per-user RAS phone book.
+         suffix), skipping entries whose name or host:port already exists, and
+         store -Username/-Password (default vpn/vpn) in the per-user RAS phone
+         book.
 
     Requirements:
       - Windows 10/11
@@ -297,13 +311,15 @@
     a warning is shown and the PING-sorted order is kept.
 
 .PARAMETER AddBestVpnCount
-    Number of top confirmed servers to add to Windows VPN at the end.
-    Range 0-20. Default 3; 0 disables profile creation. Only servers whose tunnel
-    and internet download were verified are added. New profiles are named
-    "<country> - <host>" (plus -p<port> for non-443 endpoints). Existing profiles
-    with the same name or the same host:port are skipped. New profiles keep
-    -Username/-Password. The normal launchers prompt for this value after
-    elevation; press Enter there to accept the default 3.
+    Number of fastest confirmed servers to add to Windows VPN at the end.
+    Range -1, 0-20. Default 3; 0 disables profile creation. Only servers whose
+    tunnel and internet download were verified are added. The confirmed table
+    and the added profiles are ordered by DownloadMbps descending. New profiles
+    are named "<country> - <host>" (plus -p<port> for non-443 endpoints).
+    Existing profiles with the same name or the same host:port are skipped. New
+    profiles keep -Username/-Password. -1 asks after the download results are
+    displayed; the normal launchers use -1, so press Enter there to accept the
+    default 3 or type 0-20. Direct runs that pass 0-20 do not prompt.
 
 .PARAMETER UseClipboard
     Read the server list from text copied from the browser instead of downloading
@@ -433,6 +449,13 @@
     top 3 verified servers to Windows VPN.
 
 .EXAMPLE
+    .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount -1
+
+    Same as the normal launcher: after the download results are displayed,
+    fastest first, ask how many of the confirmed servers to add. Press Enter for
+    the default 3, or type 0-20 (0 adds nothing).
+
+.EXAMPLE
     .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -NoExtraSource -PortMode Non443 -MaxServers 10
 
     Same run, but skip the VPN Gate and final-fallback sources. A usable
@@ -487,11 +510,11 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.4.1
+    Version  : v16.5.0
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
-    Balanced or Latency; the console table and Windows-profile selection use
-    SelectionScore.
+    Balanced or Latency. The confirmed table and Windows-profile selection also
+    use DownloadMbps descending; SelectionScore remains available as a column.
     Source column: identifies where the row came from (for example ipspeed.info,
     VPN Gate, clipboard, or local HTML). Duplicate host:port endpoints are merged.
     For detailed help: Get-Help .\Test-FreeSstpServers_v16_1.ps1 -Full
@@ -525,7 +548,7 @@ param(
     [string]$HtmlFile = '',
     [string]$ServerListCsv = '',
     [string]$PriorityServer = '',
-    [ValidateRange(0, 20)] [int]$AddBestVpnCount = 3,
+    [ValidateRange(-1, 20)] [int]$AddBestVpnCount = 3,
     [switch]$UseClipboard,
     [switch]$ListOnly,
     [switch]$TrySstpAfterTcpTimeout,
@@ -4011,8 +4034,10 @@ Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Displ
 Write-Host ("Found {0} server(s) for this test run (port mode: {1}), ordered by source PING ascending. Only this shortlist is tested, one server at a time." -f $servers.Count, $PortMode) -ForegroundColor Cyan
 Write-Host ("VPN timeout: {0}s | speed: {1} sample(s) of up to {2} MB | latency target: {3}:{4} | ranking: {5}" -f `
     $ConnectTimeoutSec, $SpeedSamples, [math]::Round(($SpeedDownloadBytes / 1000000), 1), $LatencyTestHost, $LatencyTestPort, $RankMode) -ForegroundColor DarkGray
-if ($AddBestVpnCount -gt 0) {
-    Write-Host ("At the end, the top {0} confirmed server(s) will be added to Windows VPN; existing duplicates are skipped and username/password are stored." -f $AddBestVpnCount) -ForegroundColor DarkGray
+if ($AddBestVpnCount -eq -1) {
+    Write-Host 'After the download results, you will choose how many of the fastest confirmed servers to add to Windows VPN (Enter = 3; 0 = add nothing).' -ForegroundColor DarkGray
+} elseif ($AddBestVpnCount -gt 0) {
+    Write-Host ("At the end, the top {0} fastest confirmed server(s) will be added to Windows VPN; existing duplicates are skipped and username/password are stored." -f $AddBestVpnCount) -ForegroundColor DarkGray
 }
 if ($ContinueAfterLocalRas633) {
     Write-Host 'Continue-after-633 is enabled: the script continues to later VPN dials only if the failed profile disconnects and is removed cleanly.' -ForegroundColor DarkGray
@@ -4367,10 +4392,13 @@ $results |
     } -Stable |
     Export-Csv -Path $OutputCsv -NoTypeInformation -Encoding utf8
 
-# The console ranking and the profiles added to Windows use SelectionScore.
+# The console confirmation table and the profiles added to Windows are ordered
+# by measured download speed, fastest first, so the post-results count prompt
+# matches exactly what the user sees. SelectionScore remains available as a
+# column and in the CSV for -RankMode comparisons.
 $confirmed = @($results | Where-Object { $_.Status -eq 'WORKING_TUNNEL_AND_INTERNET' } | Sort-Object -Property @(
-    @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true },
-    @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true }
+    @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true },
+    @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true }
 ) -Stable)
 $connectedUnverified = @($results | Where-Object { $_.Status -in @('CONNECTED_ROUTE_UNCONFIRMED', 'CONNECTED_IP_UNKNOWN') } | Sort-Object -Property @(
     @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true },
@@ -4380,9 +4408,9 @@ $connectedNoDownload = @($results | Where-Object { $_.Status -eq 'CONNECTED_NO_D
 $rasLocalErrors = @($results | Where-Object { $_.Status -eq 'LOCAL_RAS_ERROR_633_AFTER_RETRY' })
 $networkTimeouts = @($results | Where-Object { $_.Status -in @('NETWORK_CONNECT_TIMEOUT', 'SSTP_RAS_TIMEOUT_638') })
 
-Write-Host ("`nRanking mode: {0} (source PING only shortlisted; final order uses measured VPN latency + measured download speed)." -f $RankMode) -ForegroundColor Cyan
+Write-Host ("`nRanking mode: {0} (source PING only shortlisted; SelectionScore uses measured VPN latency + measured download speed; the confirmed table and installed profiles use download speed descending)." -f $RankMode) -ForegroundColor Cyan
 
-Write-Host "`n================ CONFIRMED WORKING SERVERS ================" -ForegroundColor Green
+Write-Host "`n===== CONFIRMED WORKING SERVERS (SORTED BY DOWNLOAD SPEED, FASTEST FIRST) =====" -ForegroundColor Green
 if ($confirmed.Count -gt 0) {
     $confirmed | Select-Object Country, Source, Server, Port, PingMs, VPNLatencyMs, VPNLatencyMethod, TcpConnectMs, DownloadMbps, DownloadSamples, DownloadComplete, SpeedScore, LatencyScore, SelectionScore, VPNConnectSeconds, VPNPublicIP | Format-Table -AutoSize
 } else {
@@ -4417,9 +4445,40 @@ if ($stopFurtherVpnAttempts) {
 Write-Host "Full CSV report (sorted by DownloadMbps descending; includes VPNLatencyMs and SelectionScore): $OutputCsv" -ForegroundColor Cyan
 Write-Host 'Speed and latency are observed during this test, not guaranteed long-term VPN values.' -ForegroundColor DarkGray
 
-# ===================== ADD TOP N RANKED SERVERS TO WINDOWS VPN (SKIP DUPLICATES + STORE CREDENTIALS) =====================
+# ===================== CHOOSE HOW MANY FASTEST SERVERS TO ADD =====================
+# -1 is the interactive mode used by the normal launchers: show the download
+# results again, fastest first, and only then ask for the save count.
+if ($AddBestVpnCount -eq -1) {
+    if ($confirmed.Count -eq 0) {
+        Write-Host "`nNo confirmed working server is available, so no VPN profile can be added." -ForegroundColor Yellow
+        $AddBestVpnCount = 0
+    } else {
+        $defaultAddCount = [Math]::Min(3, $confirmed.Count)
+        Write-Host "`n================ FASTEST CONFIRMED SERVERS ================" -ForegroundColor Cyan
+        $confirmed | Select-Object Country, Source, Server, Port, DownloadMbps, VPNLatencyMs, VPNLatencyMethod, DownloadComplete, SelectionScore | Format-Table -AutoSize | Out-Host
+        Write-Host ("Choose how many of these servers to add to Windows VPN. Press Enter for {0}, or type 0-20 (0 = add nothing)." -f $defaultAddCount) -ForegroundColor Cyan
+        $addCountText = ([string](Read-Host 'Number of top servers to add')).Trim()
+        $parsedAddCount = 0
+        if ([string]::IsNullOrWhiteSpace($addCountText)) {
+            $AddBestVpnCount = $defaultAddCount
+        } elseif ([int]::TryParse($addCountText, [ref]$parsedAddCount) -and $parsedAddCount -ge 0 -and $parsedAddCount -le 20) {
+            $AddBestVpnCount = $parsedAddCount
+        } else {
+            Write-Warning ("Invalid count '{0}'. Using the default {1}." -f $addCountText, $defaultAddCount)
+            $AddBestVpnCount = $defaultAddCount
+        }
+        if ($AddBestVpnCount -gt $confirmed.Count) {
+            Write-Host ("Only {0} confirmed server(s) are available; all of them will be considered." -f $confirmed.Count) -ForegroundColor Yellow
+        }
+        if ($AddBestVpnCount -eq 0) {
+            Write-Host 'No VPN profiles will be added. The results remain in the CSV report.' -ForegroundColor Yellow
+        }
+    }
+}
+
+# ===================== ADD TOP N FASTEST SERVERS TO WINDOWS VPN (SKIP DUPLICATES + STORE CREDENTIALS) =====================
 if ($AddBestVpnCount -gt 0) {
-    Write-Host ("`n=========== ADDING TOP {0} RANKED SERVER(S) TO WINDOWS VPN ===========" -f $AddBestVpnCount) -ForegroundColor Green
+    Write-Host ("`n=========== ADDING TOP {0} FASTEST SERVER(S) TO WINDOWS VPN ===========" -f $AddBestVpnCount) -ForegroundColor Green
 
     $topServers = @()
     $seenEndpoints = @{}

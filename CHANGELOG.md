@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.5.0] - 2026-12-03
+
+### Changed
+
+- The normal launchers no longer ask for the save count before the test. After
+  the confirmed servers are displayed, sorted by measured download speed
+  (fastest first), the script asks how many to add. Pressing Enter accepts the
+  default `3`; whole numbers from `0` through `20` are accepted, and `0` adds no
+  profiles.
+- The confirmed-server table and the profiles added to Windows now follow
+  download speed descending, so the "top N" choice matches the displayed order.
+  `SelectionScore` from `-RankMode` remains available in the table and the CSV.
+- `-AddBestVpnCount` now accepts `-1`, meaning "ask after the results". The
+  normal launchers pass `-1`. The default remains `3`, and direct runs that pass
+  `0`-`20` stay non-interactive.
+
+### Compatibility
+
+- No new parameters; the script still has 42 parameters.
+- CSV schemas, status strings, retention behavior, and deletion safety rules are
+  unchanged.
+- Invalid input at the new prompt falls back to the default (3, or all available
+  when fewer than three servers are confirmed).
+
 ## [16.4.1] - 2026-12-03
 
 ### Fixed
@@ -248,6 +272,7 @@ semantic versioning for its public releases.
   source, merge by host:port, source-PING shortlist, real tunnel latency,
   partial-download speed samples, ranking, and top-N profile installation.
 
+[16.5.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.5.0
 [16.4.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.1
 [16.4.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.0
 [16.3.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.3.1

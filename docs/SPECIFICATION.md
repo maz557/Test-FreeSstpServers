@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.4.1 - Reimplementation Specification
+# Test-FreeSstpServers v16.5.0 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.4.1` |
-| Document version | `1.8` |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.5.0` |
+| Document version | `1.9` |
 | Date | 2026-12-03 |
-| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, and the v16.4.1 normal-launcher source fallback chain |
+| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, the v16.4.1 normal-launcher source fallback chain, and the v16.5.0 post-results save-count prompt |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 4,578 lines, 228,512 bytes |
+| Reference size | 4,637 lines, 232,494 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first.
 
 ### Normative language
 
@@ -822,7 +822,7 @@ After merge and port filtering:
 | `-Username` | string | — | `vpn` | VPN username for new profiles and fallback. |
 | `-Password` | string | — | `vpn` | VPN password. |
 | `-OutputCsv` | string | — | `''` | Results CSV path; empty = `sstp_test_results_<timestamp>.csv` next to the script. |
-| `-AddBestVpnCount` | int | 0-20 | `3` | Number of best confirmed servers to install. 0 disables. The normal launchers prompt for it. |
+| `-AddBestVpnCount` | int | -1, 0-20 | `3` | Number of fastest confirmed servers to install. `0` disables; `-1` asks after the download results. The normal launchers use `-1`. |
 
 ### 5.5. Existing-profile parameters
 
@@ -1475,9 +1475,9 @@ Connected but unverified:
 Final messages:
 
 ```text
-Ranking mode: <mode> (source PING only shortlisted; final order uses measured VPN latency + measured download speed).
+Ranking mode: <mode> (source PING only shortlisted; SelectionScore uses measured VPN latency + measured download speed; the confirmed table and installed profiles use download speed descending).
 
-================ CONFIRMED WORKING SERVERS ================
+===== CONFIRMED WORKING SERVERS (SORTED BY DOWNLOAD SPEED, FASTEST FIRST) =====
 ...
 Finished: <N> server TCP checks | <T> TCP ports reachable | <V> VPN connections established | <C> confirmed working.
 Full CSV report (sorted by DownloadMbps descending; includes VPNLatencyMs and SelectionScore): <path>
@@ -2278,8 +2278,12 @@ records with DownloadMbps == null go last
 
 ```text
 filter Status == "WORKING_TUNNEL_AND_INTERNET"
-sort by SelectionScore descending, then DownloadMbps descending, stable
+sort by DownloadMbps descending, then SelectionScore descending, stable
 ```
+
+- The confirmed table is ordered by measured download speed, fastest first.
+- The same order is used by the post-results count prompt and by profile installation, so the selected "top N" matches what the user sees.
+- `SelectionScore` remains available as a column and in the CSV for `-RankMode` comparisons.
 
 **Connected but unverified:**
 
@@ -2296,11 +2300,46 @@ sort by SelectionScore descending, then DownloadMbps descending, stable
 
 ### 9.7. Top N selection for installation
 
+**Post-results prompt (`-AddBestVpnCount -1`).** The normal launchers pass `-1`
+and do not ask before the test. After the confirmed-server table is displayed,
+the engine resolves the interactive choice:
+
+```text
+if AddBestVpnCount == -1:
+    if confirmed.Count == 0:
+        AddBestVpnCount = 0
+        print "No confirmed working server is available..."
+    else:
+        defaultCount = min(3, confirmed.Count)
+        display confirmed table (DownloadMbps descending, fastest first)
+        print "Choose how many of these servers to add to Windows VPN.
+               Press Enter for <defaultCount>, or type 0-20 (0 = add nothing)."
+        selection = read input, trimmed
+        if selection == "":
+            AddBestVpnCount = defaultCount
+        elif selection parses as an integer from 0 through 20:
+            AddBestVpnCount = selection
+        else:
+            warn "Invalid count ... Using the default <defaultCount>."
+            AddBestVpnCount = defaultCount
+```
+
+- The table MUST be ordered by `DownloadMbps` descending, fastest first, before
+  the prompt. The same order is used for installation.
+- Empty input accepts the default: `3`, or all confirmed servers when fewer than
+  three are available.
+- `0` adds no profiles and leaves the CSV report in place.
+- Invalid input, including shell metacharacters, prints a warning and falls back
+  to the default without an interactive retry loop. Input is parsed as an
+  integer only; it MUST NOT be executed as a command.
+
+**Installation selection.**
+
 ```text
 topServers = []
 seenEndpoints = {}
 
-for srv in confirmed (already sorted by SelectionScore):
+for srv in confirmed (already sorted by DownloadMbps descending):
     if topServers.Count >= AddBestVpnCount: break
     hostKey = lower(trimTrailingDot(srv.Host))
     portKey = int(srv.Port) or 443
@@ -2313,20 +2352,16 @@ for srv in confirmed (already sorted by SelectionScore):
 
 - Only `WORKING_TUNNEL_AND_INTERNET` records are eligible.
 - Internal dedupe is by `host:port`.
-- If none are available → warning: "No confirmed working server was found. Nothing was added...".
-- `AddBestVpnCount=0` disables the entire section.
-
-**Normal-launcher prompt.** `Run-Normal.cmd` and `Run-v16_1-NORMAL-RUN.cmd` request the count after elevation and before the script starts:
-
-```text
-Number of top servers to add to Windows VPN (0-20) [default 3]:
-```
-
-- Empty input selects `3`.
-- A whole number from `0` through `20` is accepted as `-AddBestVpnCount`.
-- Invalid input prints a warning and falls back to `3` without starting an interactive retry loop. Shell metacharacters (`&`, `|`, `>`, and similar) are invalid input and MUST NOT be executed.
-- The prompt belongs to the launcher, not the script. Direct script runs and command lines that pass `-AddBestVpnCount` do not prompt, so non-interactive automation is preserved.
-- The source fallback order in Section 4.7 runs before the script's own interactive `V` / `C` / `H` / `Q` source prompt. The source prompt appears only when the clipboard, primary, supplementary, and final sources all fail.
+- If none are available, print the warning: "No confirmed working server was found. Nothing was added...".
+- `AddBestVpnCount=0` disables the entire installation section.
+- `-1` is the only accepted negative value. It MUST be resolved before the
+  installation loop.
+- The default remains `3` when `-AddBestVpnCount` is omitted. Direct runs that
+  omit it or pass `0`-`20` do not prompt, so non-interactive automation is
+  preserved.
+- The source fallback order in Section 4.7 runs before the script's own
+  interactive `V` / `C` / `H` / `Q` source prompt. The source prompt appears only
+  when the clipboard, primary, supplementary, and final sources all fail.
 
 ### 9.8. New profile naming
 
@@ -2574,9 +2609,9 @@ RasSetCredentials(
 New-server flow:
 
 ```text
-Ranking mode: <mode> (source PING only shortlisted; final order uses measured VPN latency + measured download speed).
+Ranking mode: <mode> (source PING only shortlisted; SelectionScore uses measured VPN latency + measured download speed; the confirmed table and installed profiles use download speed descending).
 
-================ CONFIRMED WORKING SERVERS ================
+===== CONFIRMED WORKING SERVERS (SORTED BY DOWNLOAD SPEED, FASTEST FIRST) =====
 ...
 Finished: <N> server TCP checks | <T> TCP ports reachable | <V> VPN connections established | <C> confirmed working.
 Full CSV report (sorted by DownloadMbps descending; includes VPNLatencyMs and SelectionScore): <path>

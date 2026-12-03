@@ -1,6 +1,6 @@
 # Testing and Acceptance Guide
 
-> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.4.1` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.5.0` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
 
 ---
 
@@ -142,7 +142,11 @@ Scenarios:
 | Clipboard plain host list | Delta-Kronecker `sstp_hosts.txt` copied to the clipboard | All published servers parsed (103 at the time of writing); `#` comments and `=== Country ===` headers handled; a usable clipboard list is authoritative and no primary/extra/final fetch occurs |
 | Normal-launcher source fallback | Empty or unrelated clipboard, then block the primary source, then block VPN Gate | The next source is tried automatically; the interactive `V` / `C` / `H` / `Q` prompt appears only after the final fallback also fails |
 | Clipboard HTML table | Browser-copied ipspeed.info table | Existing table parser still wins; plain-list fallback does not add navigation links |
-| Normal launcher count prompt | Press Enter at the save-count prompt | `-AddBestVpnCount 3` is passed; exactly the top 3 confirmed servers are eligible for installation |
+| Normal launcher count prompt | Press Enter at the post-results save-count prompt | The confirmed table is sorted by `DownloadMbps` descending; `-AddBestVpnCount -1` is passed; the default 3 fastest confirmed servers are eligible for installation |
+| Save-count empty input | `-AddBestVpnCount -1`, empty input | Default count is `min(3, confirmed.Count)` |
+| Save-count valid input | `-AddBestVpnCount -1`, input `5` | Count is 5; at most 5 confirmed servers are added |
+| Save-count zero | `-AddBestVpnCount -1`, input `0` | No profiles are added; the CSV remains |
+| Save-count invalid input | `-AddBestVpnCount -1`, input `21`, `abc`, or `5&calc` | Warning; default count; input is not executed |
 
 ---
 
@@ -193,16 +197,18 @@ Run these on a VM or a disposable test machine with Administrator access.
 | I39 | Copy the Delta-Kronecker `sstp_hosts.txt` list, then run the normal launcher | All published servers parsed from the clipboard; the primary and VPN Gate sources are not contacted; the launcher's configured port mode (`Non443` in both repository launchers) tests the copied list |
 | I40 | `-UseClipboard -NoExtraSource -ListOnly` with a plain host list in the clipboard | Snapshot CSV contains the clipboard endpoints; no HTTP request is made to the primary or VPN Gate source |
 | I41 | `-UseClipboard -NoExtraSource` with an empty or unrelated clipboard | Warning; the primary URL is tried as a fallback; VPN Gate is skipped |
-| I42 | Run `Run-Normal.cmd` or `Run-v16_1-NORMAL-RUN.cmd` and press Enter at the count prompt | The prompt shows default 3; the script receives `-AddBestVpnCount 3`; at most 3 confirmed profiles are added |
-| I43 | Run a normal launcher and enter `5` at the count prompt | The script receives `-AddBestVpnCount 5`; at most 5 confirmed profiles are added |
-| I44 | Run a normal launcher and enter `0` at the count prompt | The script receives `-AddBestVpnCount 0`; the profile-installation phase is disabled |
-| I45 | Run a normal launcher and enter an invalid value (`21`, `abc`, `TOP 5`, or `5&calc`) | Warning is printed, the value falls back to 3, no prompt loop starts, and no command embedded in the input is executed |
-| I46 | Run the script directly with `-AddBestVpnCount 5` | No launcher prompt appears; the explicit value is used |
+| I42 | Run `Run-Normal.cmd` or `Run-v16_1-NORMAL-RUN.cmd` and press Enter at the post-results count prompt | No count prompt appears before the test; the launcher passes `-AddBestVpnCount -1`; the confirmed table is sorted by `DownloadMbps` descending; the default 3 fastest confirmed servers are eligible for installation |
+| I43 | Run a normal launcher and enter `5` at the post-results count prompt | The 5 fastest confirmed servers, in the displayed download order, are eligible for installation |
+| I44 | Run a normal launcher and enter `0` at the post-results count prompt | The profile-installation phase is disabled; the CSV report remains |
+| I45 | Run a normal launcher and enter an invalid value (`21`, `abc`, `TOP 5`, or `5&calc`) at the post-results count prompt | Warning is printed, the value falls back to the default (3, or all available when fewer), no prompt loop starts, and no command embedded in the input is executed |
+| I46 | Run the script directly with `-AddBestVpnCount 5` | No prompt appears; the explicit value is used |
 | I47 | Normal launcher with an empty/unrelated clipboard and a reachable primary source | Primary list is fetched and used; VPN Gate and the final source are not contacted; the `V` / `C` / `H` / `Q` source prompt does not appear |
 | I48 | Normal launcher with an empty clipboard, an unreachable primary, and a reachable VPN Gate source | VPN Gate list is used; the source prompt does not appear |
 | I49 | Normal launcher with an empty clipboard, primary and VPN Gate unreachable, and a reachable final host list | Final host list is used; the source prompt does not appear; `-PortMode Non443` asks the documented port-443 confirmation |
 | I50 | Normal launcher with every source unreachable | The `V` / `C` / `H` / `Q` source prompt appears; `Q` exits without starting VPN tests |
 | I51 | Normal launcher with a valid copied host list | No HTTP request is made to the primary, VPN Gate, or final source; the copied list is tested |
+| I52 | Run the script directly without `-AddBestVpnCount` | No prompt appears; the default 3 is used |
+| I53 | Run the script directly with `-AddBestVpnCount -1` | The confirmed table is shown sorted by `DownloadMbps` descending, then the post-results count prompt appears |
 
 > I47-I51 can be checked without dialing by running the equivalent command with `-ListOnly` (for example, `pwsh -NoProfile -File .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -ListOnly`) and by blocking individual hosts in the test environment. The launcher itself does not pass `-ListOnly`.
 
@@ -288,7 +294,7 @@ The exact column names and order are listed in Section 9 of [SPECIFICATION.md](S
 - [ ] Duplicate profiles are not created.
 - [ ] New profile names combine the country and host, with `Unknown` as the country fallback and `-p<port>` for non-443 endpoints.
 - [ ] A port-443-only final fallback list asks before overriding `-PortMode Non443`.
-- [ ] The normal launchers prompt for the save count after elevation (default `3`, valid `0`-`20`); invalid input falls back to `3`, and direct script runs with `-AddBestVpnCount` do not prompt.
+- [ ] The normal launchers pass `-AddBestVpnCount -1`; after the confirmed servers are displayed sorted by `DownloadMbps` descending, the engine prompts for the count (Enter = `3` or all available, valid `0`-`20`); invalid input falls back to the default, and direct script runs that pass `0`-`20` do not prompt.
 - [ ] The normal launchers try the clipboard, primary, VPN Gate, and final source in order before showing the interactive source prompt; a valid clipboard list skips every network source.
 - [ ] Credentials never appear in CSV output or logs.
 - [ ] Unit and integration tests pass.
@@ -365,8 +371,9 @@ Run these in order on a test machine. Stop at the first failure.
 .\Test-FreeSstpServers_v16_1.ps1 -Help
 
 # 1b. Normal launcher prompt: run either normal .cmd launcher with a copied list.
-#     Press Enter to use the default 3, or enter 0-20 at the prompt.
-#     Confirm the printed plan uses the chosen count before the VPN tests start.
+#     Confirm it does not ask for a count before the test. After the confirmed
+#     servers are displayed sorted by download speed, press Enter for the
+#     default 3 or enter 0-20. Confirm the added profiles follow that order.
 #     With an empty clipboard, confirm the primary, VPN Gate, and final sources
 #     are tried in order before the V/C/H/Q source prompt appears.
 
