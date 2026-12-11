@@ -1,3 +1,14 @@
+# v16.5.1: v16.5.0 + direct-path diagnosis and repair before the baseline.
+#      - The baseline public IP now uses the multi-service robust lookup.
+#      - If no public IP is readable, the script inspects the IPv4 default route.
+#        It restores a missing physical default route from the DHCP lease, or
+#        removes a stale default route owned by a dead virtual adapter
+#        (SoftEther, WARP, WireGuard, OpenVPN, sing-box, Amnezia, Hiddify, ...).
+#        Changes are rolled back when the direct path still does not work.
+#      - A working but still-active tunnel is reported with exact adapter and
+#        route details before the user chooses to re-check or continue.
+#      - Existing-profile verification uses the same repair before its baseline.
+#      - New-server route checks use the robust public-IP lookup too.
 # v16.5.0: v16.4.1 + a post-results save-count prompt in the normal launchers.
 #      - The normal launchers no longer ask for the save count before the test.
 #        After the download results are displayed, fastest first, the script
@@ -510,7 +521,7 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.5.0
+    Version  : v16.5.1
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
     Balanced or Latency. The confirmed table and Windows-profile selection also
@@ -1967,6 +1978,209 @@ function Get-PublicIp {
     return ''
 }
 
+# Adapter descriptions that belong to VPN/proxy layers which Windows RAS does
+# not manage. SoftEther, WARP, sing-box, WireGuard, OpenVPN/TAP, Amnezia and
+# Hiddify each install their own virtual NIC, so Get-VpnConnection can report
+# "nothing is connected" while that NIC still owns the default route and
+# silently carries every packet. The check below exists because that exact
+# situation produces the misleading "Could not read a public IPv4 or IPv6
+# address" warning: the tunnel is up but dead, and the direct path is gone.
+$script:VirtualTunnelPattern = 'VPN Client Adapter|SoftEther|TAP-Windows|Wintun|WireGuard|OpenVPN|Amnezia|sing-box|Hiddify|NekoRay|VPN Adapter'
+
+function Get-VirtualTunnelAdapters {
+    return @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq 'Up' -and (
+            [string]$_.InterfaceDescription -match $script:VirtualTunnelPattern -or
+            [string]$_.Name -match $script:VirtualTunnelPattern
+        )
+    })
+}
+
+function Get-DefaultRouteOwner {
+    # The route that actually wins: RouteMetric + InterfaceMetric, lowest first.
+    # On-link default routes (NextHop 0.0.0.0) are valid for point-to-point
+    # adapters and must be considered; VPN adapters often install one.
+    $best = $null
+    $bestMetric = [int]::MaxValue
+    foreach ($route in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        $interfaceMetric = 0
+        try {
+            $ipInterface = Get-NetIPInterface -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop
+            $interfaceMetric = [int]$ipInterface.InterfaceMetric
+        }
+        catch { }
+        $effective = [int]$route.RouteMetric + $interfaceMetric
+        if ($effective -lt $bestMetric) {
+            $bestMetric = $effective
+            $best = $route
+        }
+    }
+    if (-not $best) { return $null }
+    $adapter = Get-NetAdapter -InterfaceIndex $best.ifIndex -ErrorAction SilentlyContinue
+    $description = if ($adapter) { [string]$adapter.InterfaceDescription } else { '' }
+    $name = if ($adapter) {
+        [string]$adapter.Name
+    } elseif ($best.PSObject.Properties['InterfaceAlias']) {
+        [string]$best.InterfaceAlias
+    } else {
+        "if$($best.ifIndex)"
+    }
+    $isVpnProfile = $false
+    if (-not $adapter -and $name) {
+        # RAS VPN interfaces are not NetAdapters, but their default route is
+        # named after the Windows VPN profile. A stale route left by a profile
+        # that no longer reports Connected must still be treated as a tunnel.
+        try {
+            $isVpnProfile = @(Get-VpnConnection -ErrorAction SilentlyContinue |
+                Where-Object { [string]$_.Name -eq $name }).Count -gt 0
+            if (-not $isVpnProfile) {
+                $isVpnProfile = @(Get-VpnConnection -AllUserConnection -ErrorAction SilentlyContinue |
+                    Where-Object { [string]$_.Name -eq $name }).Count -gt 0
+            }
+        }
+        catch { }
+    }
+    $isVirtual = [bool](
+        ($description -and $description -match $script:VirtualTunnelPattern) -or
+        ($name -and $name -match $script:VirtualTunnelPattern) -or
+        $isVpnProfile
+    )
+    return [pscustomobject]@{
+        InterfaceIndex = [int]$best.ifIndex
+        InterfaceAlias = $name
+        Description    = $description
+        NextHop        = [string]$best.NextHop
+        Metric         = $bestMetric
+        IsVirtual      = $isVirtual
+    }
+}
+
+function Get-TunnelLayerProblem {
+    # Returns one readable line per problem that makes the baseline IP
+    # meaningless, or an empty array when traffic really leaves directly.
+    # A virtual adapter that is Up but outranked by the physical route is not a
+    # problem: the route table decides, not the adapter list.
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $owner = Get-DefaultRouteOwner
+    if ($owner -and $owner.IsVirtual) {
+        $problems.Add(("The IPv4 default route still goes through '{0}' (next hop {1}), so all traffic is still tunneled even though no Windows VPN profile reports Connected." -f $owner.InterfaceAlias, $owner.NextHop))
+        foreach ($adapter in @(Get-VirtualTunnelAdapters)) {
+            $problems.Add(("Virtual adapter '{0}' is still Up ({1}). Disconnect that VPN, or lower its priority so the physical adapter wins." -f $adapter.Name, $adapter.InterfaceDescription))
+        }
+    }
+    elseif (-not $owner) {
+        $problems.Add('There is no IPv4 default route at all, so this machine currently has no direct internet path.')
+        foreach ($adapter in @(Get-VirtualTunnelAdapters)) {
+            $problems.Add(("Virtual adapter '{0}' is still Up ({1}) and may be blocking the physical default route." -f $adapter.Name, $adapter.InterfaceDescription))
+        }
+    }
+    return $problems.ToArray()
+}
+
+function Get-DhcpLeaseGateway {
+    # The gateway the DHCP server handed out, read from the lease itself. It is
+    # still valid when Windows has dropped the physical default route because a
+    # VPN adapter took over, which is exactly the case this repairs.
+    param([Parameter(Mandatory)][int]$InterfaceIndex)
+    try {
+        $adapter = Get-NetAdapter -InterfaceIndex $InterfaceIndex -ErrorAction Stop
+        $key = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($adapter.InterfaceGuid)"
+        $value = (Get-ItemProperty -Path $key -Name DhcpDefaultGateway -ErrorAction Stop).DhcpDefaultGateway
+        if ($value) { return [string](@($value)[0]) }
+    }
+    catch { }
+    return ''
+}
+
+function Repair-DirectPath {
+    # Called only after the baseline IP read failed, so a working VPN is never
+    # bypassed: if traffic still flowed, the read would have succeeded.
+    # Two causes are handled, in this order:
+    #   1. the physical default route that Windows deleted when a VPN adapter
+    #      took over is missing, so nothing can reach the internet;
+    #   2. a stale virtual adapter still holds the default route with a dead
+    #      session, so every packet disappears into it.
+    # Both changes are reverted if the direct path still does not work.
+    param(
+        [Parameter(Mandatory)][string]$CurlPath
+    )
+
+    $actions = [System.Collections.Generic.List[string]]::new()
+    $rollback = [System.Collections.Generic.List[object]]::new()
+    $attempted = $false
+
+    $physical = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq 'Up' -and [string]$_.InterfaceDescription -notmatch $script:VirtualTunnelPattern
+    }) | Sort-Object ifIndex | Select-Object -First 1
+
+    if (-not $physical) {
+        return [pscustomobject]@{ Attempted = $false; Success = $false; Actions = @(); Reason = 'no physical network adapter is up' }
+    }
+
+    $physicalRoutes = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.ifIndex -eq $physical.ifIndex -and [string]$_.NextHop -ne '0.0.0.0' })
+
+    if ($physicalRoutes.Count -eq 0) {
+        $gateway = Get-DhcpLeaseGateway -InterfaceIndex $physical.ifIndex
+        if (-not $gateway) {
+            return [pscustomobject]@{ Attempted = $false; Success = $false; Actions = @(); Reason = "no DHCP gateway is recorded for '$($physical.Name)'" }
+        }
+        $attempted = $true
+        $added = $false
+        try {
+            New-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $physical.ifIndex -NextHop $gateway -RouteMetric 50 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            $added = $true
+        }
+        catch {
+            & (Join-Path $env:WINDIR 'System32\route.exe') add 0.0.0.0 mask 0.0.0.0 $gateway metric 50 if $physical.ifIndex | Out-Null
+            $added = ($LASTEXITCODE -eq 0)
+        }
+        if (-not $added) {
+            return [pscustomobject]@{ Attempted = $true; Success = $false; Actions = @(); Reason = "could not add a default route via $gateway on '$($physical.Name)'" }
+        }
+        $actions.Add(("restored the missing default route on '{0}' via {1}" -f $physical.Name, $gateway))
+        $rollback.Add([pscustomobject]@{ Kind = 'added'; IfIndex = $physical.ifIndex; Gateway = $gateway })
+    }
+
+    $owner = Get-DefaultRouteOwner
+    if ($owner -and $owner.IsVirtual) {
+        $attempted = $true
+        foreach ($route in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.ifIndex -eq $owner.InterfaceIndex })) {
+            try {
+                Remove-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $route.ifIndex -NextHop $route.NextHop -Confirm:$false -ErrorAction Stop | Out-Null
+                $actions.Add(("removed the stale default route of '{0}' via {1}" -f $owner.InterfaceAlias, $route.NextHop))
+                $rollback.Add([pscustomobject]@{ Kind = 'removed'; IfIndex = [int]$route.ifIndex; Gateway = [string]$route.NextHop; Metric = [int]$route.RouteMetric })
+            }
+            catch { }
+        }
+    }
+
+    if (-not $attempted) {
+        return [pscustomobject]@{ Attempted = $false; Success = $false; Actions = @(); Reason = 'no repairable route problem was found' }
+    }
+
+    Start-Sleep -Seconds 2
+    if (Get-PublicIpRobust -CurlPath $CurlPath -AddressFamily IPv4) {
+        return [pscustomobject]@{ Attempted = $true; Success = $true; Actions = $actions.ToArray(); Reason = '' }
+    }
+
+    # The direct path still does not work: put everything back the way it was
+    # so the user is never left worse off than before the repair.
+    foreach ($item in $rollback) {
+        try {
+            if ($item.Kind -eq 'removed') {
+                New-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $item.IfIndex -NextHop $item.Gateway -RouteMetric $item.Metric -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            }
+            else {
+                Remove-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $item.IfIndex -NextHop $item.Gateway -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        catch { }
+    }
+    return [pscustomobject]@{ Attempted = $true; Success = $false; Actions = @(); Reason = 'the direct path still cannot reach the internet' }
+}
+
 if ($env:OS -ne 'Windows_NT') {
     throw 'This script must run on Windows 10/11 because it uses the built-in Windows SSTP VPN client.'
 }
@@ -3160,6 +3374,29 @@ function Invoke-ExistingProfileVerification {
         Start-Sleep -Seconds 2
         $baselineIPv4 = Get-PublicIpRobust -CurlPath $CurlPath -AddressFamily IPv4
         $baselineIPv6 = Get-PublicIpRobust -CurlPath $CurlPath -AddressFamily IPv6
+
+        # Same automatic repair as the normal run: without a readable address
+        # the physical default route is gone or a dead tunnel still owns it.
+        if (-not $baselineIPv4 -and -not $baselineIPv6) {
+            Write-Host ''
+            Write-Host 'No public IP is readable. Checking the default route and repairing it if possible ...' -ForegroundColor Cyan
+            $repair = Repair-DirectPath -CurlPath $CurlPath
+            if ($repair.Success) {
+                foreach ($repairAction in $repair.Actions) {
+                    Write-Host ("  repaired: {0}" -f $repairAction) -ForegroundColor Green
+                }
+                Start-Sleep -Milliseconds 500
+                $baselineIPv4 = Get-PublicIpRobust -CurlPath $CurlPath -AddressFamily IPv4
+                $baselineIPv6 = Get-PublicIpRobust -CurlPath $CurlPath -AddressFamily IPv6
+            }
+            elseif ($repair.Attempted) {
+                Write-Warning ("Automatic repair did not restore the connection: {0}. The previous route layout was put back." -f $repair.Reason)
+            }
+            else {
+                Write-Host ("  Nothing to repair automatically: {0}." -f $repair.Reason) -ForegroundColor DarkGray
+            }
+        }
+
         if (-not $baselineIPv4 -and -not $baselineIPv6) {
             Write-Warning 'Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working.'
             $manual = (Read-Host 'Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry').Trim()
@@ -3169,6 +3406,22 @@ function Invoke-ExistingProfileVerification {
             }
             continue
         }
+
+        # A working non-RAS tunnel gives a readable address, but that address is
+        # the tunnel's, not the user's line. Warn exactly as the normal flow
+        # does so both baseline paths behave the same.
+        $tunnelProblems = @(Get-TunnelLayerProblem)
+        if ($tunnelProblems.Count -gt 0) {
+            Write-Host ''
+            Write-Warning 'The connection works, but it is still going through a VPN, so the baseline IP would be that tunnel and not your own line:'
+            foreach ($tunnelProblem in $tunnelProblems) {
+                Write-Host ("  - {0}" -f $tunnelProblem) -ForegroundColor Yellow
+            }
+            Write-Host 'Turn it off (SoftEther: disconnect in VPN Client Manager; WARP/sing-box/Amnezia: exit the app or stop its service), then press Enter to re-check.' -ForegroundColor DarkGray
+            $tunnelAck = (Read-Host 'Press Enter to re-check, or type YES to continue anyway').Trim()
+            if ($tunnelAck -cne 'YES') { continue }
+        }
+
         $routeTestFamily = if ($baselineIPv4) { 'IPv4' } else { 'IPv6' }
         $baselineAvailable = $true
         break
@@ -4005,11 +4258,68 @@ while ($true) {
         continue
     }
 
+    # Read the baseline first: a readable address proves the connection works,
+    # which is what separates a VPN that is genuinely on from a dead tunnel
+    # that only still holds the route.
     Start-Sleep -Seconds 2
-    $baselineIPv4 = Get-PublicIp -CurlPath $curlPath -AddressFamily IPv4
-    $baselineIPv6 = Get-PublicIp -CurlPath $curlPath -AddressFamily IPv6
+    $baselineIPv4 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv4
+    $baselineIPv6 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv6
+
+    # No readable address: either Windows dropped the physical default route
+    # when a VPN adapter took over, or a dead tunnel still owns it. Repair that
+    # here instead of asking the user to run a second script.
+    if (-not $baselineIPv4 -and -not $baselineIPv6) {
+        Write-Host ''
+        Write-Host 'No public IP is readable. Checking the default route and repairing it if possible ...' -ForegroundColor Cyan
+        $repair = Repair-DirectPath -CurlPath $curlPath
+        if ($repair.Success) {
+            foreach ($repairAction in $repair.Actions) {
+                Write-Host ("  repaired: {0}" -f $repairAction) -ForegroundColor Green
+            }
+            Start-Sleep -Milliseconds 500
+            $baselineIPv4 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv4
+            $baselineIPv6 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv6
+        }
+        elseif ($repair.Attempted) {
+            Write-Warning ("Automatic repair did not restore the connection: {0}. The previous route layout was put back." -f $repair.Reason)
+        }
+        else {
+            Write-Host ("  Nothing to repair automatically: {0}." -f $repair.Reason) -ForegroundColor DarkGray
+        }
+    }
+
+    # Windows RAS cannot see SoftEther, WARP, sing-box, WireGuard, Amnezia or
+    # OpenVPN, so their virtual adapters must be checked separately. Only a
+    # readable address makes this a "VPN is genuinely on" case; when nothing is
+    # readable the warning below explains the dead route instead.
+    $tunnelProblems = @()
+    if ($baselineIPv4 -or $baselineIPv6) {
+        $tunnelProblems = @(Get-TunnelLayerProblem)
+    }
+    if ($tunnelProblems.Count -gt 0) {
+        Write-Host ''
+        Write-Warning 'The connection works, but it is still going through a VPN, so the baseline IP would be that tunnel and not your own line:'
+        foreach ($tunnelProblem in $tunnelProblems) {
+            Write-Host ("  - {0}" -f $tunnelProblem) -ForegroundColor Yellow
+        }
+        Write-Host 'Turn it off (SoftEther: disconnect in VPN Client Manager; WARP/sing-box/Amnezia: exit the app or stop its service), then press Enter to re-check.' -ForegroundColor DarkGray
+        $tunnelAck = (Read-Host 'Press Enter to re-check, or type YES to continue anyway').Trim()
+        if ($tunnelAck -cne 'YES') { continue }
+    }
+
     if (-not $baselineIPv4 -and -not $baselineIPv6) {
         Write-Warning 'Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working.'
+        # Show where the traffic is actually pointed, so the cause is visible
+        # instead of being guessed at.
+        $routeOwner = Get-DefaultRouteOwner
+        if ($routeOwner) {
+            $routeKind = if ($routeOwner.IsVirtual) { 'still a VPN adapter' } else { 'the physical adapter' }
+            Write-Host ("  Current IPv4 default route: '{0}' via {1} (metric {2}) - {3}." -f $routeOwner.InterfaceAlias, $routeOwner.NextHop, $routeOwner.Metric, $routeKind) -ForegroundColor Yellow
+        }
+        else {
+            Write-Host '  There is no IPv4 default route on this machine at all.' -ForegroundColor Yellow
+        }
+        Write-Host '  If the VPN adapter is already disconnected, run "ipconfig /renew" in an administrator window to restore the Wi-Fi default gateway.' -ForegroundColor DarkGray
         $manual = (Read-Host 'Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry').Trim()
         if ($manual -ceq 'YES') { break }
         continue
@@ -4031,6 +4341,9 @@ while ($true) {
 $baselineIPv4Display = if ($baselineIPv4) { $baselineIPv4 } else { '(unavailable)' }
 $baselineIPv6Display = if ($baselineIPv6) { $baselineIPv6 } else { '(unavailable)' }
 Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Display; primary route check: $routeTestFamily" -ForegroundColor DarkGray
+if (-not $baselineIPv4 -and -not $baselineIPv6) {
+    Write-Warning 'No measurable baseline IP: connected profiles will be reported as CONNECTED_IP_UNKNOWN, because the tunnel route cannot be compared against a direct address.'
+}
 Write-Host ("Found {0} server(s) for this test run (port mode: {1}), ordered by source PING ascending. Only this shortlist is tested, one server at a time." -f $servers.Count, $PortMode) -ForegroundColor Cyan
 Write-Host ("VPN timeout: {0}s | speed: {1} sample(s) of up to {2} MB | latency target: {3}:{4} | ranking: {5}" -f `
     $ConnectTimeoutSec, $SpeedSamples, [math]::Round(($SpeedDownloadBytes / 1000000), 1), $LatencyTestHost, $LatencyTestPort, $RankMode) -ForegroundColor DarkGray
@@ -4243,14 +4556,14 @@ foreach ($server in $servers) {
             # IPv6-only route verification when the baseline has no public IPv4.
             $vpnIp4 = ''
             if ($baselineIPv4) {
-                $vpnIp4 = Get-PublicIp -CurlPath $curlPath -AddressFamily IPv4
+                $vpnIp4 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv4
             }
             $vpnIp6 = ''
             # An IPv6 request is needed only when IPv6 existed at baseline and
             # IPv4 cannot provide a comparable result or did not change.
             $needIpv6Probe = $baselineIPv6 -and (-not $baselineIPv4 -or -not $vpnIp4 -or $baselineIPv4 -eq $vpnIp4)
             if ($needIpv6Probe) {
-                $vpnIp6 = Get-PublicIp -CurlPath $curlPath -AddressFamily IPv6
+                $vpnIp6 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv6
             }
             $record.VPNIPv4 = $vpnIp4
             $record.VPNIPv6 = $vpnIp6

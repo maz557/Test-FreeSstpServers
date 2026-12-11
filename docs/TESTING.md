@@ -1,6 +1,6 @@
 # Testing and Acceptance Guide
 
-> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.5.0` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.5.1` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
 
 ---
 
@@ -120,6 +120,15 @@ Scenarios:
 | Connected + IP unchanged + download | No | `CONNECTED_ROUTE_UNCONFIRMED` |
 | Connected + IP unknown + download | Unknown | `CONNECTED_IP_UNKNOWN` |
 | Connected + no download | Null | `CONNECTED_NO_DOWNLOAD` |
+| Baseline ipify blocked, alternate echo works | `Get-PublicIp` empty, robust echo returns an address | Robust lookup accepts the alternate address |
+| Baseline empty + missing physical default route | No physical `0.0.0.0/0`, DHCP gateway present | `Repair-DirectPath` adds the route, direct IP becomes readable, repair kept |
+| Baseline empty + stale virtual default route | Virtual adapter owns the default route | Route is removed, direct IP becomes readable, repair kept |
+| Baseline empty + on-link virtual route | `NextHop=0.0.0.0` on the virtual adapter | Route is detected and removed; rollback can restore it |
+| Baseline empty + stale RAS route | Windows VPN profile is disconnected but its on-link default route remains | The alias matches the VPN profile name; the route is treated as a tunnel and removed by the repair |
+| Repair does not restore the direct path | Route change succeeds, verification fails | Every added/removed route is restored with its original next hop and metric; warning names the failure |
+| No physical adapter or DHCP gateway | Repair cannot act | `Attempted=false`; no route changes; manual prompt remains |
+| Working non-RAS VPN still active | Baseline readable through SoftEther/WARP/WireGuard | Warning names the adapter and route; Enter re-checks, exact `YES` continues |
+| No baseline after exact `YES` | Both baseline reads empty | Connected profiles can only reach `CONNECTED_IP_UNKNOWN`, never `WORKING_TUNNEL_AND_INTERNET` |
 | Cleanup still connected | `Removed=false`, `StillConnected=true` | `RAS_CLEANUP_INCOMPLETE` and stop |
 | Existing duplicate name | Collision | `DUPLICATE_NAME_ACROSS_PHONEBOOKS` |
 | Existing split tunneling | True | `SPLIT_TUNNELING_PROFILE_SKIPPED` |
@@ -209,6 +218,14 @@ Run these on a VM or a disposable test machine with Administrator access.
 | I51 | Normal launcher with a valid copied host list | No HTTP request is made to the primary, VPN Gate, or final source; the copied list is tested |
 | I52 | Run the script directly without `-AddBestVpnCount` | No prompt appears; the default 3 is used |
 | I53 | Run the script directly with `-AddBestVpnCount -1` | The confirmed table is shown sorted by `DownloadMbps` descending, then the post-results count prompt appears |
+| I54 | On a test VM, delete the physical IPv4 default route while a dead virtual adapter still owns a default route, then start a normal run | The baseline reports no IP, the repair restores the physical route or removes the stale virtual route, the direct IP becomes readable, and the run continues with a real baseline |
+| I55 | Install a WireGuard/SoftEther-style adapter with an on-link (`0.0.0.0`) default route, disconnect it without removing the adapter, then start a run | `Get-DefaultRouteOwner` reports the virtual adapter; the repair removes the on-link route and the direct path is restored |
+| I56 | Force the repair verification to fail (for example, block the public-IP services after the route change) | The warning says the repair failed; comparing `Get-NetRoute` before and after shows the original added/removed routes restored |
+| I57 | Keep a working SoftEther/WARP/WireGuard tunnel active, then start a run | Baseline is readable, the warning names the adapter and route, Enter re-checks, and only exact `YES` continues |
+| I58 | Block every public-IP service, run, and type exact `YES` at the no-baseline prompt | Connected servers are reported as `CONNECTED_IP_UNKNOWN` (or `CONNECTED_NO_DOWNLOAD`), never `WORKING_TUNNEL_AND_INTERNET`; the warning says so |
+| I59 | Block `api.ipify.org` but leave another echo service reachable, then test a working server | The robust lookup still reads both baseline and tunnel IPs; a changed IP plus a download can produce `WORKING_TUNNEL_AND_INTERNET` |
+| I60 | Disconnect a Windows SSTP profile but leave its on-link `0.0.0.0` default route in place (or use a saved route table snapshot), then start a run | The route alias matches the VPN profile name, `Get-DefaultRouteOwner` marks it virtual, and the repair removes the stale route |
+| I61 | Keep a working SoftEther/WARP/WireGuard tunnel active, then start `-VerifyExistingProfiles` | The baseline is readable, the same adapter/route warning appears, Enter re-checks, and only exact `YES` continues |
 
 > I47-I51 can be checked without dialing by running the equivalent command with `-ListOnly` (for example, `pwsh -NoProfile -File .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -ListOnly`) and by blocking individual hosts in the test environment. The launcher itself does not pass `-ListOnly`.
 
@@ -296,6 +313,10 @@ The exact column names and order are listed in Section 9 of [SPECIFICATION.md](S
 - [ ] A port-443-only final fallback list asks before overriding `-PortMode Non443`.
 - [ ] The normal launchers pass `-AddBestVpnCount -1`; after the confirmed servers are displayed sorted by `DownloadMbps` descending, the engine prompts for the count (Enter = `3` or all available, valid `0`-`20`); invalid input falls back to the default, and direct script runs that pass `0`-`20` do not prompt.
 - [ ] The normal launchers try the clipboard, primary, VPN Gate, and final source in order before showing the interactive source prompt; a valid clipboard list skips every network source.
+- [ ] The baseline uses the robust public-IP lookup, and new-server tunnel checks accept an alternate echo service when ipify is blocked.
+- [ ] A missing physical default route or a stale virtual default route is diagnosed; automatic repairs run only when no public IP is readable, are verified, and are rolled back on failure.
+- [ ] A working non-RAS tunnel is reported with its adapter and route before the user chooses to re-check or continue.
+- [ ] Without a baseline, exact `YES` can only produce `CONNECTED_IP_UNKNOWN` or `CONNECTED_NO_DOWNLOAD`, never `WORKING_TUNNEL_AND_INTERNET`.
 - [ ] Credentials never appear in CSV output or logs.
 - [ ] Unit and integration tests pass.
 - [ ] CSV headers match the reference.
@@ -359,6 +380,9 @@ Use this checklist when reviewing a port. Mark the port column only after a test
 | 48 | `REMOVE_BY_CHOICE` safety exclusions | Yes | | |
 | 49 | Retention final confirmation | Yes | | |
 | 50 | Clipboard/source fallback order | Yes | | |
+| 51 | Robust public-IP lookup | Yes | | |
+| 52 | Direct-path diagnosis and repair | Yes | | |
+| 53 | Virtual-tunnel warning and on-link route detection | Yes | | |
 
 ---
 

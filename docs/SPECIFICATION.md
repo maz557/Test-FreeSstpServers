@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.5.0 - Reimplementation Specification
+# Test-FreeSstpServers v16.5.1 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.5.0` |
-| Document version | `1.9` |
-| Date | 2026-12-03 |
-| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, the v16.4.1 normal-launcher source fallback chain, and the v16.5.0 post-results save-count prompt |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.5.1` |
+| Document version | `1.10` |
+| Date | 2026-12-11 |
+| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, the v16.4.1 normal-launcher source fallback chain, the v16.5.0 post-results save-count prompt, and the v16.5.1 direct-path diagnosis and repair |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 4,637 lines, 232,494 bytes |
+| Reference size | 4,950 lines, 249,444 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first; v16.5.1 adds the robust baseline lookup, virtual-tunnel detection, and reversible default-route repair in Section 6.2.
 
 ### Normative language
 
@@ -350,7 +350,7 @@ Summary → (optional) YES → Remove in the original scope → CSV
 | `rasdial.exe` | Windows binary | Dial/disconnect | Terminating error at startup |
 | `curl.exe` | Windows binary | IP, download, connectivity | Terminating error at startup |
 | `speed.cloudflare.com` | HTTP service | Download | Sample fails; server may become `CONNECTED_NO_DOWNLOAD` |
-| `api.ipify.org` | HTTP service | Public IP | Empty IP → route unknown |
+| `api.ipify.org` and echo services | HTTP services | Public IP (robust lookup also tries checkip.amazonaws.com, icanhazip.com, ifconfig.me/ip, ident.me, api64.ipify.org) | Empty IP → route unknown |
 | `ipspeed.info` | List source | Primary list | Fallbacks |
 | `v-dot-pn-ams2.opengw.net` | List source | VPN Gate | Warning; continue with primary |
 | `raw.githubusercontent.com` | List source | Final fallback | Warning; continue |
@@ -1027,11 +1027,40 @@ while true:
         continue
 
     sleep 2
-    baselineIPv4 = Get-PublicIp(IPv4)
-    baselineIPv6 = Get-PublicIp(IPv6)
+    baselineIPv4 = Get-PublicIpRobust(IPv4)
+    baselineIPv6 = Get-PublicIpRobust(IPv6)
 
     if baselineIPv4 == '' and baselineIPv6 == '':
-        warn "Could not read a public IPv4 or IPv6 address..."
+        print "No public IP is readable. Checking the default route and repairing it if possible ..."
+        repair = Repair-DirectPath()
+        if repair.Success:
+            print each repaired action
+            sleep 500 ms
+            baselineIPv4 = Get-PublicIpRobust(IPv4)
+            baselineIPv6 = Get-PublicIpRobust(IPv6)
+        elif repair.Attempted:
+            warn "Automatic repair did not restore the connection: <reason>. The previous route layout was put back."
+        else:
+            print "Nothing to repair automatically: <reason>."
+
+    tunnelProblems = []
+    if baselineIPv4 != '' or baselineIPv6 != '':
+        tunnelProblems = Get-TunnelLayerProblem()
+    if tunnelProblems.Count > 0:
+        warn "The connection works, but it is still going through a VPN, so the baseline IP would be that tunnel and not your own line:"
+        print each tunnel problem
+        ack = Read-Host("Press Enter to re-check, or type YES to continue anyway")
+        if ack != 'YES' (case-sensitive):
+            continue
+
+    if baselineIPv4 == '' and baselineIPv6 == '':
+        warn "Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working."
+        owner = Get-DefaultRouteOwner()
+        if owner != null:
+            print "Current IPv4 default route: '<alias>' via <next-hop> (metric <metric>) - <physical|still a VPN adapter>."
+        else:
+            print "There is no IPv4 default route on this machine at all."
+        print 'If the VPN adapter is already disconnected, run "ipconfig /renew" in an administrator window to restore the Wi-Fi default gateway.'
         manual = Read-Host("Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry")
         if manual == 'YES' (case-sensitive):
             break   # continue without a baseline
@@ -1053,11 +1082,29 @@ while true:
 
 **`Get-ActiveWindowsVpnConnections`:** reads per-user and AllUser profiles, keeps only records whose `ConnectionStatus` is `Connected`, and returns them sorted and unique by `Name`. Errors from either phonebook are ignored.
 
+**`Get-PublicIpRobust`:** tries `Get-PublicIp` (ipify over HTTPS, family-pinned) first, then `checkip.amazonaws.com`, `icanhazip.com`, `ifconfig.me/ip`, `ident.me`, and `api64.ipify.org`. Every response is trimmed, accepts an optional `ip=` prefix, and MUST parse as a real address of the requested family before it is accepted. It returns an empty string when every service fails.
+
+**Virtual tunnel detection:** `VirtualTunnelPattern` matches the adapter name or description against `VPN Client Adapter`, `SoftEther`, `TAP-Windows`, `Wintun`, `WireGuard`, `OpenVPN`, `Amnezia`, `sing-box`, `Hiddify`, `NekoRay`, or `VPN Adapter`. `Get-VirtualTunnelAdapters` returns Up adapters that match. Windows RAS cannot see these adapters, so checking `Get-VpnConnection` alone is insufficient.
+
+**`Get-DefaultRouteOwner`:** enumerates the IPv4 `0.0.0.0/0` routes, includes on-link routes whose next hop is `0.0.0.0`, and selects the route with the lowest `RouteMetric + InterfaceMetric`. It returns the interface alias, description, next hop, effective metric, and whether the adapter is virtual. RAS VPN interfaces are not NetAdapters; when no adapter object exists, the interface alias is matched against the per-user and AllUser VPN profile names, and a match is treated as a tunnel.
+
+**`Repair-DirectPath`:** runs only when both baseline reads are empty. It is bounded and reversible:
+
+1. Select an Up physical adapter. If none exists, return `Attempted=false`.
+2. If the physical adapter has no IPv4 default route, read `DhcpDefaultGateway` from its TCP/IP interface registry key and add `0.0.0.0/0` through that gateway with metric 50. If `New-NetRoute` fails, try `route.exe add`. If no gateway is recorded, return `Attempted=false`.
+3. If the winning default route belongs to a virtual adapter, remove every IPv4 default route on that adapter, including on-link routes.
+4. Wait 2 seconds and verify the direct path with `Get-PublicIpRobust(IPv4)`.
+5. On success, keep the repair and return the list of actions.
+6. On failure, restore every added or removed route with its original next hop and metric and return `Success=false`. The user is never left with a route layout worse than before the attempt.
+
+**`Get-TunnelLayerProblem`:** when a baseline address is readable, reports a virtual adapter that owns the winning IPv4 default route, or reports that no IPv4 default route exists while a virtual adapter is Up. A virtual adapter that is Up but outranked by the physical route is not reported.
+
 **If the baseline cannot be read and the user types `YES`:**
 
 - Testing continues.
 - `BaselineIPv4` and `BaselineIPv6` stay empty.
 - Every connected server gets `PublicIPChanged = Unknown` and lands in `CONNECTED_IP_UNKNOWN` or `CONNECTED_NO_DOWNLOAD`; it can never become `WORKING_TUNNEL_AND_INTERNET`.
+- The script prints a warning that connected profiles will be reported as `CONNECTED_IP_UNKNOWN`.
 
 ### 6.3. Main loop pseudocode
 
@@ -1270,13 +1317,13 @@ sleep 2
 
 vpnIp4 = ""
 if baselineIPv4 != "":
-    vpnIp4 = Get-PublicIp(IPv4)
+    vpnIp4 = Get-PublicIpRobust(IPv4)
 
 vpnIp6 = ""
 needIpv6Probe = baselineIPv6 != "" and
                 (baselineIPv4 == "" or vpnIp4 == "" or baselineIPv4 == vpnIp4)
 if needIpv6Probe:
-    vpnIp6 = Get-PublicIp(IPv6)
+    vpnIp6 = Get-PublicIpRobust(IPv6)
 
 record.VPNIPv4 = vpnIp4
 record.VPNIPv6 = vpnIp6
@@ -1538,16 +1585,22 @@ Similar to the normal flow, with these differences:
 - `baselineIPv4 = Get-PublicIpRobust(IPv4)`.
 - `baselineIPv6 = Get-PublicIpRobust(IPv6)`.
 - If both are empty:
-  - Warn.
-  - `manual = Read-Host('Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry')`.
-  - Exact `YES` → `baselineAvailable=false` and break.
-  - Otherwise retry.
+  - Print "No public IP is readable. Checking the default route and repairing it if possible ...".
+  - Run `Repair-DirectPath()` with the same bounded, reversible rules as Section 6.2.
+  - On success, print each repaired action, wait 500 ms, and re-read both baselines.
+  - If the repair was attempted and failed, warn that the previous route layout was restored.
+  - If both baselines are still empty:
+    - Warn.
+    - `manual = Read-Host('Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry')`.
+    - Exact `YES` → `baselineAvailable=false` and break.
+    - Otherwise retry.
+- When a baseline address is readable, run `Get-TunnelLayerProblem()` exactly as in Section 6.2. If it reports a problem, show the adapter/route warning and require exact `YES` to continue; Enter re-checks.
 - `routeTestFamily = IPv4` if `baselineIPv4` exists, otherwise `IPv6`.
 - `baselineAvailable=true` in the normal case.
 - If `-ReportOnly` → print the report-only message.
 - Otherwise → print "removal only after summary and YES".
 
-**Difference from the normal flow:** `Get-PublicIpRobust` tries, in addition to ipify:
+`Get-PublicIpRobust` tries, in addition to ipify:
 
 1. `https://checkip.amazonaws.com`
 2. `https://icanhazip.com`
@@ -1555,7 +1608,7 @@ Similar to the normal flow, with these differences:
 4. `https://ident.me`
 5. `https://api64.ipify.org`
 
-Every response must be a valid address of the requested family; an HTML block page or an invalid response is rejected. If the response is `ip=...`, the address is extracted.
+Every response must be a valid address of the requested family; an HTML block page or an invalid response is rejected. If the response is `ip=...`, the address is extracted. The normal flow uses the same lookup in Section 6.2.
 
 ### 7.4. Profile loop
 
@@ -2721,12 +2774,17 @@ When RAS 633 remains after the allowed retries, the script runs `Show-Ras633Diag
 | `Invoke-WebRequest` | 30 seconds | No |
 | Settle pause after connect | 2 seconds | No |
 | Baseline settle pause | 2 seconds | No |
+| Route repair settle pause | 2 seconds | No |
+| Route repair verification | `Get-PublicIpRobust(IPv4)` | No |
+| Baseline re-read after repair | 500 ms pause, then both families | No |
 
 ### 10.6. Behavior on network errors
 
 - Supplementary source failure → warning; continue with the primary source.
 - Primary source failure → try Jina, then clipboard/HTML/CSV, then the extra source, then the final fallback.
 - Public IP failure → empty string; route result `Unknown`.
+- No readable baseline IP → try the bounded route repair in Section 6.2. If the direct path is restored, re-read the baseline. If it remains empty, the exact `YES` path continues, but no server can become `WORKING_TUNNEL_AND_INTERNET`.
+- Route repair failure → restore the previous route layout and warn; the baseline loop continues.
 - Latency failure → `LatencyMs=null`, `Method=none`; the server can still be confirmed by a successful download.
 - Download failure → if the median is null, status `CONNECTED_NO_DOWNLOAD` (new flow) or run the internet probe (existing flow).
 - Connectivity probe failure → `InternetReachable=false`; status `CONNECTED_NO_INTERNET` or `CONNECTED_NETWORK_TESTS_INCONCLUSIVE`.

@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.5.1] - 2026-12-11
+
+### Fixed
+
+- The baseline phase no longer fails silently when a VPN adapter that Windows
+  RAS cannot see still owns the default route. The script now reads the public
+  IP through the robust multi-service lookup, diagnoses the IPv4 default route,
+  restores a missing physical route from the DHCP lease, or removes a stale
+  route owned by a dead virtual adapter (SoftEther, WARP, WireGuard, OpenVPN,
+  sing-box, Amnezia, Hiddify, and similar).
+- Automatic route changes run only when no public IP is readable. The direct
+  path is verified afterward, and the previous route layout is restored when the
+  repair does not work.
+- A working but still-active non-RAS tunnel is reported with its adapter and
+  route details before the user chooses to re-check or continue.
+- New-server route checks now use the same robust public-IP lookup as the
+  existing-profile phase, so one blocked echo service no longer turns every
+  usable tunnel into `CONNECTED_IP_UNKNOWN`.
+- If the baseline remains unavailable, the warning now correctly says that
+  connected profiles will be reported as `CONNECTED_IP_UNKNOWN`.
+- Default-route detection includes on-link routes (`NextHop 0.0.0.0`), which
+  VPN adapters commonly install, and recognizes renamed virtual adapters. A
+  stale RAS route named after a Windows VPN profile is treated as a tunnel even
+  when the profile no longer reports `Connected`.
+
 ## [16.5.0] - 2026-12-03
 
 ### Changed
@@ -272,6 +297,7 @@ semantic versioning for its public releases.
   source, merge by host:port, source-PING shortlist, real tunnel latency,
   partial-download speed samples, ranking, and top-N profile installation.
 
+[16.5.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.5.1
 [16.5.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.5.0
 [16.4.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.1
 [16.4.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.0

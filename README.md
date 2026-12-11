@@ -1,10 +1,10 @@
-# Test-FreeSstpServers v16.5.0
+# Test-FreeSstpServers v16.5.1
 
 > **Authorship.** I designed and tested this program; AI wrote the code under my direction. The behavior contract is documented in [the specification](docs/SPECIFICATION.md), and the [porting guide](docs/PORTING.md) plus the [AI porting prompt](docs/PORTING-PROMPT.md) explain how to reimplement it in other programming languages.
 
 A safety-first PowerShell tool for Windows that discovers free SSTP VPN servers, proves that they actually carry traffic, measures real tunnel latency and download speed, and installs the best working endpoints as Windows VPN profiles. It can also audit and clean up existing SSTP profiles without guessing.
 
-Version 16.5.0 moves the save-count choice to after the download results. The normal launchers no longer ask before the test: the confirmed servers are shown sorted by measured download speed, fastest first, and then you press Enter for the default 3 or type a count from 0 through 20 (0 adds nothing). The v16.4.1 source fallback order, the v16.3.1 plain-host-list parsing, the v16.3.0 `TOP 3` retention default, the v16.2.1 RAS 645 credential fallback, and the v16.2.0 speed-ranked retention are unchanged.
+Version 16.5.1 keeps the v16.5.0 behavior and fixes the baseline phase when no public IP is readable. It now reads the baseline through several public-IP services, diagnoses the IPv4 default route, and can restore a missing physical route or remove a stale route owned by a dead virtual adapter (SoftEther, WARP, WireGuard, OpenVPN, sing-box, Amnezia, Hiddify, and similar). The repair is verified and rolled back when it does not restore the direct path. If a working non-RAS VPN is still active, the output names the adapter and route and asks you to disconnect it. The v16.5.0 save-count prompt and download-sorted order are unchanged.
 
 ---
 
@@ -37,6 +37,7 @@ Version 16.5.0 moves the save-count choice to after the download results. The no
 - If the last-resort fallback list is the only source and contains only port-443 endpoints, asks for explicit confirmation before continuing when `-PortMode Non443` would discard every entry.
 - Creates a temporary per-user SSTP profile for each candidate and verifies that Windows stored the expected host and port before dialing.
 - Dials with `rasdial`, verifies that the public IP actually changed, measures ICMP/TCP latency through the tunnel, and measures download speed through the tunnel.
+- Reads the baseline through several public-IP services, diagnoses a missing or tunnel-owned IPv4 default route (including stale routes left by a Windows VPN profile), restores the direct path when possible, and rolls back unsuccessful route changes.
 - Ranks results with normalized speed and latency scores (`Speed`, `Balanced`, or `Latency`).
 - Shows the confirmed servers sorted by measured download speed, fastest first, then adds the top N to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook. The normal launchers ask for N after the results (Enter = 3, valid 0-20, 0 adds nothing).
 - Inventories existing per-user and AllUser VPN profiles, including duplicate-name and split-tunneling detection.
@@ -165,6 +166,7 @@ The tool changes Windows VPN configuration, so the following rules are non-negot
 - **Scope fidelity.** A profile is removed only from the phonebook scope that was tested (`User` or `AllUser`). The tool never falls back to the other scope.
 - **Disconnect before delete.** A connected profile is never removed. The tool first disconnects it and confirms the state.
 - **Temporary profiles are cleaned up in `finally`.** If cleanup cannot confirm disconnection, later VPN dials are paused to avoid contaminating results.
+- **Route repair is bounded and reversible.** Automatic route changes run only when no public IP is readable. The tool verifies the direct path afterward and restores the previous route layout if the repair still fails. Route repair never deletes a VPN profile.
 - **Only confirmed servers are installed.** New profiles are added only for `WORKING_TUNNEL_AND_INTERNET` results.
 - **No silent success.** After adding a profile, the tool verifies the stored address, port, tunnel type, and `RememberCredential` flag.
 
