@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         ResultsGrid.ItemsSource = _results;
         LoadSettingsIntoUi();
         Closing += (_, _) => SaveSettingsFromUi();
+        Loaded += (_, _) => LoadInitialResults();
     }
 
     // ---------- settings ----------
@@ -40,7 +41,7 @@ public partial class MainWindow : Window
         SaveCountBox.Text = _settings.SaveCount.ToString();
         IpQualityCheckBox.IsChecked = _settings.IpQualityCheck;
         LeakCheckBox.IsChecked = _settings.LeakCheck;
-        ScriptPathBox.Text = _settings.ScriptPath.Length > 0
+        ScriptPathBox.Text = _settings.ScriptPath.Length > 0 && File.Exists(_settings.ScriptPath)
             ? _settings.ScriptPath : DiscoverScript() ?? "";
         PwshPathBox.Text = _settings.PwshPath.Length > 0
             ? _settings.PwshPath : DiscoverPwsh() ?? "pwsh.exe";
@@ -90,7 +91,7 @@ public partial class MainWindow : Window
             {
                 var dir = Path.GetFullPath(root);
                 if (!Directory.Exists(dir)) continue;
-                var exact = Path.Combine(dir, "Test-FreeSstpServers_v16_1.ps1");
+                var exact = Path.Combine(dir, "Test-FreeSstpServers.ps1");
                 if (File.Exists(exact)) return exact;
                 var any = Directory.GetFiles(dir, "Test-FreeSstpServers*.ps1")
                     .OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
@@ -394,6 +395,39 @@ public partial class MainWindow : Window
 
     // ---------- results ----------
 
+    private IEnumerable<string> ResultDirectories()
+    {
+        var dirs = new[]
+        {
+            Path.GetDirectoryName(ScriptPathBox.Text.Trim()) ?? "",
+            Directory.GetCurrentDirectory(),
+        };
+        return dirs.Where(d => d.Length > 0 && Directory.Exists(d)).Distinct();
+    }
+
+    private void LoadInitialResults()
+    {
+        var patterns = new[]
+        {
+            "sstp_test_results_*.csv",
+            "sstp_existing_profile_check_*.csv",
+            "sstp_existing_profiles_*.csv",
+        };
+        try
+        {
+            var newest = ResultDirectories()
+                .SelectMany(d => patterns.SelectMany(p => Directory.GetFiles(d, p)))
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.LastWriteTime)
+                .FirstOrDefault();
+            if (newest != null) LoadRowsFromFile(newest);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Could not scan for previous results: " + ex.Message);
+        }
+    }
+
     private void LoadNewestResults(GuiAction action)
     {
         var patterns = action switch
@@ -402,13 +436,7 @@ public partial class MainWindow : Window
             GuiAction.ListExisting => new[] { "sstp_existing_profiles_*.csv" },
             _ => new[] { "sstp_existing_profile_check_*.csv" },
         };
-        var dirs = new[]
-        {
-            Path.GetDirectoryName(ScriptPathBox.Text.Trim()) ?? "",
-            Directory.GetCurrentDirectory(),
-        }.Where(d => d.Length > 0 && Directory.Exists(d)).Distinct();
-
-        var candidates = dirs
+        var candidates = ResultDirectories()
             .SelectMany(d => patterns.SelectMany(p => Directory.GetFiles(d, p)))
             .Select(f => new FileInfo(f))
             .OrderByDescending(f => f.LastWriteTime)
@@ -420,11 +448,17 @@ public partial class MainWindow : Window
             AppendLog("No results CSV found.");
             return;
         }
+        LoadRowsFromFile(file);
+    }
+
+    private void LoadRowsFromFile(FileInfo file)
+    {
         try
         {
             var rows = CsvParser.Parse(file.FullName).Select(CsvParser.ToResultRow).ToList();
             _results.Clear();
             foreach (var row in rows) _results.Add(row);
+            if (_results.Count > 0) ResultsGrid.SelectedIndex = 0;
             AppendLog($"Loaded {rows.Count} rows from {file.Name}.");
             StatusText.Text = $"{rows.Count} rows - {file.Name}";
         }

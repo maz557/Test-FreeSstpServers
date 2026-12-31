@@ -6,3 +6,7 @@
 *.md text eol=lf
 *.csv text eol=lf
 *.txt text eol=lf
+
+# Binary assets
+*.png binary
+*.zip binary

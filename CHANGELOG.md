@@ -34,7 +34,25 @@ check is opt-in.
   safety rules. The command line and launchers keep working unchanged.
 - Pester tests in `tests/` (AST-extracted pure helpers, mocked provider
   fixtures, no network) and GitHub Actions CI running PSScriptAnalyzer and
-  Pester on `windows-latest`.
+  Pester on `windows-latest`, plus a Windows GUI build and self-contained
+  single-file publish.
+- Portable release asset `Test-FreeSstpServers-v16.8.0-win-x64.zip`: the
+  self-contained single-file GUI (no .NET Runtime installation needed), the
+  PowerShell engine, the compatibility shim, the launchers, and the docs.
+  A real GUI screenshot is included in the README and GUI documentation.
+
+### Changed
+
+- The reference implementation is now `Test-FreeSstpServers.ps1`
+  (version-neutral). The old `Test-FreeSstpServers_v16_1.ps1` name remains
+  as a forwarding compatibility shim, so existing shortcuts, scripts, and
+  launchers keep working.
+- The GUI loads the newest matching results CSV on startup, selects its
+  first row, and falls back to script discovery when a saved script path no
+  longer exists.
+- `tools/Package-Release.ps1` builds the portable release ZIP locally
+  (self-contained GUI publish plus script, shim, launchers, and docs);
+  `artifacts/` is ignored.
 
 ### Compatibility
 

@@ -1,6 +1,6 @@
 # Test-FreeSstpServers v16.8.0 - Reimplementation Specification
 
-> **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
+> **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
 ---
 
@@ -16,8 +16,8 @@
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
-| Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 5,558 lines, 281,344 bytes |
+| Reference behavior | `Test-FreeSstpServers.ps1` in this repository |
+| Reference size | 5,558 lines, 281,206 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
@@ -63,7 +63,7 @@ The repository copy of the script is the reference implementation for this speci
 
 ### 1.1. Goal
 
-Reimplement the exact observable behavior of `Test-FreeSstpServers_v16_1.ps1` so that:
+Reimplement the exact observable behavior of `Test-FreeSstpServers.ps1` so that:
 
 - existing `.cmd` launchers and user command lines keep working;
 - the same modes, defaults, validation errors, and status strings are produced;
@@ -925,34 +925,34 @@ These rules run **before** any environment check and MUST preserve both their or
 
 ```powershell
 # List existing profiles only.
-.\Test-FreeSstpServers_v16_1.ps1 -ListExisting
+.\Test-FreeSstpServers.ps1 -ListExisting
 
 # Test existing profiles without deleting anything (recommended first run).
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -ReportOnly
+.\Test-FreeSstpServers.ps1 -VerifyExisting -ReportOnly
 
 # Test and remove after an explicit YES.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting
+.\Test-FreeSstpServers.ps1 -VerifyExisting
 
 # Test, rank working profiles by speed, and press Enter for TOP 3 or type ALL/TOP N.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -KeepBestExisting
+.\Test-FreeSstpServers.ps1 -VerifyExisting -KeepBestExisting
 
 # Prune existing profiles, then test 10 Non443 servers from the clipboard.
-.\Test-FreeSstpServers_v16_1.ps1 -PruneFirst -UseClipboard -PortMode Non443 -MaxServers 10
+.\Test-FreeSstpServers.ps1 -PruneFirst -UseClipboard -PortMode Non443 -MaxServers 10
 
 # Acquire the list and save a snapshot only.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -ListOnly
+.\Test-FreeSstpServers.ps1 -UseClipboard -ListOnly
 
 # Re-test a snapshot without downloading the list again.
-.\Test-FreeSstpServers_v16_1.ps1 -ServerListCsv .\sstp_server_list_20261105_065304.csv -MaxServers 5 -AddBestVpnCount 0
+.\Test-FreeSstpServers.ps1 -ServerListCsv .\sstp_server_list_20261105_065304.csv -MaxServers 5 -AddBestVpnCount 0
 
 # VPN Gate only.
-.\Test-FreeSstpServers_v16_1.ps1 -ExtraSourceOnly -PortMode Non443 -MaxServers 30
+.\Test-FreeSstpServers.ps1 -ExtraSourceOnly -PortMode Non443 -MaxServers 30
 
 # Delta-Kronecker plain list only.
-.\Test-FreeSstpServers_v16_1.ps1 -FinalFallbackOnly -PortMode All -MaxServers 30
+.\Test-FreeSstpServers.ps1 -FinalFallbackOnly -PortMode All -MaxServers 30
 
 # Longer run with three download samples and speed-first ranking.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 10 -RankMode Speed -SpeedSamples 3 -AddBestVpnCount 5
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 10 -RankMode Speed -SpeedSamples 3 -AddBestVpnCount 5
 ```
 
 ### 5.10. `-Help` behavior
@@ -3154,6 +3154,23 @@ uppercase `YES` in a separate confirmation, and the IP-quality check stays
 opt-in with its privacy explanation visible before it runs. The GUI UI and
 all public documentation are English-only. The command line remains fully
 supported.
+
+### E.5. Distribution and file names
+
+The version-neutral reference script name is `Test-FreeSstpServers.ps1`.
+The historical name `Test-FreeSstpServers_v16_1.ps1` MUST remain as a thin
+forwarding shim that invokes `Test-FreeSstpServers.ps1` with the same
+arguments and exit code, so existing shortcuts keep working. The `.cmd`
+launchers call `Test-FreeSstpServers.ps1`.
+
+The portable release package is
+`Test-FreeSstpServers-v16.8.0-win-x64.zip` (built by
+`tools/Package-Release.ps1` or the CI publish job). It contains the
+self-contained single-file GUI executable at the package root, the script,
+the shim, the four launchers, `README.md`, `CHANGELOG.md`, `SECURITY.md`,
+`LICENSE`, `PACKAGE.txt`, and the `docs/` and `gui/` folders. The GUI in
+the package runs without a .NET Runtime installation; the engine still
+requires PowerShell 7 and Administrator rights for VPN/RAS changes.
 
 ---
 

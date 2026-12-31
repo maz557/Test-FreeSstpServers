@@ -48,7 +48,7 @@ Anything else: <EXTRA_CONSTRAINTS>
 
 Read these files completely before writing code:
 1. docs/SPECIFICATION.md — the normative behavior contract. It wins over every other source.
-2. Test-FreeSstpServers_v16_1.ps1 — the reference implementation. Match its observable behavior.
+2. Test-FreeSstpServers.ps1 — the reference implementation. Match its observable behavior.
 3. docs/PORTING.md — language guidance, Windows API mapping, and migration phases.
 4. docs/TESTING.md — unit, integration, fault-injection, and golden-CSV tests.
 
@@ -232,7 +232,7 @@ If you want a short start instead of the full prompt, send this first:
 
 ```text
 Read docs/SPECIFICATION.md, docs/PORTING.md, docs/TESTING.md, and
-Test-FreeSstpServers_v16_1.ps1 completely. Then propose a project structure
+Test-FreeSstpServers.ps1 completely. Then propose a project structure
 and a P0 test plan for a <TARGET_LANGUAGE> port. Do not write production code
 yet. Treat the specification as normative and preserve all 42 parameters,
 V1-V12, status strings, CSV schemas, and safety rules.

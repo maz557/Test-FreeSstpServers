@@ -1,22 +1,27 @@
 # Test-FreeSstpServers GUI (WPF)
 
+![Test-FreeSstpServers WPF GUI showing sample results](../docs/images/gui-main.png)
+
 A Windows desktop front-end for the existing PowerShell engine
-(`Test-FreeSstpServers_v16_1.ps1`). The GUI does not reimplement any network
+(`Test-FreeSstpServers.ps1`). The GUI does not reimplement any network
 logic: it collects settings, launches the script with PowerShell 7, streams
 its output into a log pane, and loads the newest results CSV into a sortable
 table. The command line and the `.cmd` launchers keep working unchanged.
 
 > **Status:** verified to build with the .NET 8 SDK (Release, 0 warnings,
-> 0 errors) and smoke-tested (launched, responsive window, clean exit with
-> code 0). CI builds the GUI on Windows; it does not run interactive GUI
+> 0 errors), published as a self-contained single-file executable, and
+> smoke-tested (launched, responsive window, clean exit with code 0). CI
+> builds and publishes the GUI on Windows; it does not run interactive GUI
 > workflows. Full end-to-end VPN actions still need manual testing on a
 > Windows VM as described in `docs/TESTING.md`.
 
 ## Requirements
 
 - Windows 10/11 x64
-- .NET 8 SDK (to build) / .NET 8 Desktop Runtime (to run a framework-dependent build)
-- PowerShell 7 (`pwsh.exe`) — the script's own requirement
+- Self-contained release package: no .NET installation needed
+- Repository build: .NET 8 SDK to build/publish; .NET 8 Desktop Runtime to
+  run a framework-dependent build
+- PowerShell 7 (`pwsh.exe`) - the script's own requirement
 - Administrator rights for operations that change VPN/RAS state (the GUI
   starts unelevated and offers to relaunch itself elevated when needed)
 
@@ -31,15 +36,29 @@ Self-contained single-file publish (no runtime install needed on the target):
 
 ```powershell
 dotnet publish -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+  -o ..\artifacts\gui
 ```
 
+Or build the whole portable package (GUI executable, script, shim, launchers,
+and docs) from the repository root:
+
+```powershell
+pwsh -NoProfile -File .\tools\Package-Release.ps1
+```
+
+The resulting ZIP is written to `artifacts/Test-FreeSstpServers-v16.8.0-win-x64.zip`.
+
 The `System.Security.Cryptography.ProtectedData` package (DPAPI) is restored
-from NuGet during build.
+from NuGet during build. The portable release package
+`Test-FreeSstpServers-v16.8.0-win-x64.zip` puts this executable next to
+`Test-FreeSstpServers.ps1`, the compatibility shim, the launchers, and the
+documentation.
 
 ## Run
 
-Place the GUI executable next to `Test-FreeSstpServers_v16_1.ps1` (or one/two
+Place the GUI executable next to `Test-FreeSstpServers.ps1` (or one/two
 folders below it), or set the script path under **Advanced**. PowerShell 7 is
 auto-detected in `Program Files\PowerShell\7`; override under **Advanced** if
 needed.
@@ -53,6 +72,8 @@ needed.
   check with provider selection, optional IPv6/DNS leak check.
 - Advanced expander: script/PowerShell paths, IP-quality top-N and minimum
   purity, speed samples, connect timeout, extra script arguments.
+- On startup, the newest matching results CSV in the script folder or
+  working directory is loaded automatically, with the first row selected.
 - Live log, cancel (terminates the script process tree), and a results table
   loaded from the newest `sstp_test_results_*.csv` /
   `sstp_existing_profile_check_*.csv` / `sstp_existing_profiles_*.csv`,

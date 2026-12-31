@@ -9,6 +9,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers_v16_1.ps1" -ListExisting
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers.ps1" -ListExisting
 echo.
 pause

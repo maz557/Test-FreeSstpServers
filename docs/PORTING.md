@@ -32,7 +32,7 @@ Internal structure, concurrency for non-VPN work, and UI styling are free to cha
 | Shell | PowerShell 7.6.9 |
 | Privileges | Administrator |
 | Required tools | `rasdial.exe`, `curl.exe`, `VpnClient` module |
-| Reference script | `Test-FreeSstpServers_v16_1.ps1` |
+| Reference script | `Test-FreeSstpServers.ps1` |
 
 ---
 

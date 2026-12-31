@@ -28,8 +28,10 @@ jobs:
         shell: pwsh
         run: |
           $results = @(
+            Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers.ps1 -Severity Error
             Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers_v16_1.ps1 -Severity Error
             Invoke-ScriptAnalyzer -Path ./tests -Recurse -Severity Error
+            Invoke-ScriptAnalyzer -Path ./tools -Recurse -Severity Error
           )
           if ($results.Count -gt 0) {
             $results | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize
@@ -58,6 +60,12 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Build GUI
+      - name: Build and publish self-contained GUI
         shell: pwsh
-        run: dotnet build ./gui/TestFreeSstpServers.Gui.csproj -c Release
+        run: |
+          dotnet build ./gui/TestFreeSstpServers.Gui.csproj -c Release
+          dotnet publish ./gui/TestFreeSstpServers.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o ./artifacts/gui
+          if (-not (Test-Path ./artifacts/gui/TestFreeSstpServers.Gui.exe)) {
+            throw 'Self-contained GUI publish did not produce an executable.'
+          }
+          Get-ChildItem ./artifacts/gui | Format-Table Name, Length -AutoSize

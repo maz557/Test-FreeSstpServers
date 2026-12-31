@@ -7,7 +7,7 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
-    $script:ScriptPath = Join-Path $script:RepoRoot 'Test-FreeSstpServers_v16_1.ps1'
+    $script:ScriptPath = Join-Path $script:RepoRoot 'Test-FreeSstpServers.ps1'
     $script:ScriptText = Get-Content -LiteralPath $script:ScriptPath -Raw
 
     $tokens = $null

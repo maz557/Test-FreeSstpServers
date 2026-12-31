@@ -10,17 +10,21 @@ against inline fixtures without any network call. The GitHub Actions workflow
 `.github/workflows/ci.yml` runs on `windows-latest`:
 
 ```powershell
+Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers.ps1 -Severity Error
 Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers_v16_1.ps1 -Severity Error
 Invoke-ScriptAnalyzer -Path ./tests -Recurse -Severity Error
+Invoke-ScriptAnalyzer -Path ./tools -Recurse -Severity Error
 Invoke-Pester -Path ./tests
 dotnet build ./gui/TestFreeSstpServers.Gui.csproj -c Release
+dotnet publish ./gui/TestFreeSstpServers.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./artifacts/gui
 ```
 
-The WPF GUI in `gui/` is compiled by CI on `windows-latest` with the .NET 8
-SDK. The GUI is not launched by CI and its VPN workflows are not automated;
-build it locally with `dotnet build -c Release` in `gui/` and treat the
-first interactive run as a smoke test. The manual checks below remain the
-acceptance plan for full end-to-end behavior.
+The WPF GUI in `gui/` is compiled and published as a self-contained single-file
+executable by CI on `windows-latest` with the .NET 8 SDK. The GUI is not
+launched by CI and its VPN workflows are not automated; build it locally with
+`dotnet build -c Release` in `gui/` (or publish it with the command in
+`gui/README.md`) and treat the first interactive run as a smoke test. The
+manual checks below remain the acceptance plan for full end-to-end behavior.
 
 ---
 
@@ -247,7 +251,7 @@ Run these on a VM or a disposable test machine with Administrator access.
 | I60 | Disconnect a Windows SSTP profile but leave its on-link `0.0.0.0` default route in place (or use a saved route table snapshot), then start a run | The route alias matches the VPN profile name, `Get-DefaultRouteOwner` marks it virtual, and the repair removes the stale route |
 | I61 | Keep a working SoftEther/WARP/WireGuard tunnel active, then start `-VerifyExistingProfiles` | The baseline is readable, the same adapter/route warning appears, Enter re-checks, and only exact `YES` continues |
 
-> I47-I51 can be checked without dialing by running the equivalent command with `-ListOnly` (for example, `pwsh -NoProfile -File .\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -ListOnly`) and by blocking individual hosts in the test environment. The launcher itself does not pass `-ListOnly`.
+> I47-I51 can be checked without dialing by running the equivalent command with `-ListOnly` (for example, `pwsh -NoProfile -File .\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -ListOnly`) and by blocking individual hosts in the test environment. The launcher itself does not pass `-ListOnly`.
 
 > **Important:** I25 encodes the v16.1.1 partial-download rule. A partial download that produced real bytes is accepted. Do not require the full requested transfer.
 
@@ -412,7 +416,7 @@ Run these in order on a test machine. Stop at the first failure.
 
 ```powershell
 # 1. Help must work in a normal shell (no elevation required).
-.\Test-FreeSstpServers_v16_1.ps1 -Help
+.\Test-FreeSstpServers.ps1 -Help
 
 # 1b. Normal launcher prompt: run either normal .cmd launcher with a copied list.
 #     Confirm it does not ask for a count before the test. After the confirmed
@@ -422,16 +426,16 @@ Run these in order on a test machine. Stop at the first failure.
 #     are tried in order before the V/C/H/Q source prompt appears.
 
 # 2. Inventory only: no dial, no changes.
-.\Test-FreeSstpServers_v16_1.ps1 -ListExisting
+.\Test-FreeSstpServers.ps1 -ListExisting
 
 # 3. Verify without deletion.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -ReportOnly
+.\Test-FreeSstpServers.ps1 -VerifyExisting -ReportOnly
 
 # 3b. Speed-ranked retention preview: choose TOP 1, then press Enter at the final prompt.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -KeepBestExisting
+.\Test-FreeSstpServers.ps1 -VerifyExisting -KeepBestExisting
 
 # 4. Small new-server run with no profile installation.
-.\Test-FreeSstpServers_v16_1.ps1 -MaxServers 1 -AddBestVpnCount 0 -SpeedSamples 1
+.\Test-FreeSstpServers.ps1 -MaxServers 1 -AddBestVpnCount 0 -SpeedSamples 1
 
 # 5. Verify the generated CSV headers (43 and 45 columns).
 Import-Csv .\sstp_test_results_*.csv | Select-Object -First 1 |
@@ -441,11 +445,11 @@ Import-Csv .\sstp_existing_profile_check_*.csv | Select-Object -First 1 |
     ForEach-Object { $_.PSObject.Properties.Name.Count }
 
 # 6. Optional: install one confirmed server and check the new profile name.
-.\Test-FreeSstpServers_v16_1.ps1 -MaxServers 1 -AddBestVpnCount 1
+.\Test-FreeSstpServers.ps1 -MaxServers 1 -AddBestVpnCount 1
 Get-VpnConnection | Select-Object Name, ServerAddress
 
 # 7. Final-fallback port confirmation: answer Q to stop, or Y to continue with 443.
-.\Test-FreeSstpServers_v16_1.ps1 -FinalFallbackOnly -PortMode Non443 -ListOnly
+.\Test-FreeSstpServers.ps1 -FinalFallbackOnly -PortMode Non443 -ListOnly
 ```
 
 For step 5, compare the headers with the specification, not only the count. A correct count with wrong names is still a failure.

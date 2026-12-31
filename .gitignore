@@ -20,6 +20,9 @@ sstp_existing_profiles_*.csv
 gui/bin/
 gui/obj/
 
+# Local release packaging output
+artifacts/
+
 # Editor and OS files
 .vscode/
 .idea/

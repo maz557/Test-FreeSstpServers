@@ -49,7 +49,7 @@ v16.8.0 behavior contract belong in a future major version.
    ```powershell
    $errors = $null
    [System.Management.Automation.Language.Parser]::ParseFile(
-       (Resolve-Path .\Test-FreeSstpServers_v16_1.ps1),
+       (Resolve-Path .\Test-FreeSstpServers.ps1),
        [ref]$null,
        [ref]$errors
    ) | Out-Null

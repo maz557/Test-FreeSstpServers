@@ -14,6 +14,11 @@ diagnosis and route repair, the save-count prompt, and the download-sorted
 order are unchanged unless you opt into the new `Clean` / `BalancedClean`
 ranking modes.
 
+![Test-FreeSstpServers WPF GUI showing sample results](docs/images/gui-main.png)
+
+*The optional WPF GUI, shown with synthetic sample results loaded from a CSV.
+The GUI runs the same PowerShell engine; it never answers deletion prompts.*
+
 ---
 
 ## Contents
@@ -73,31 +78,49 @@ ranking modes.
 
 ## Quick start
 
+### Ready-to-run GUI package
+
+Download `Test-FreeSstpServers-v16.8.0-win-x64.zip` from the
+[latest GitHub Release](https://github.com/maz557/Test-FreeSstpServers/releases/latest),
+extract it, and run `TestFreeSstpServers.Gui.exe` (the release also
+publishes a `.sha256` checksum file next to the ZIP). The package is
+self-contained for the GUI (no .NET Runtime installation is needed) and
+includes the PowerShell engine, the legacy-name compatibility shim, the
+launchers, and the documentation. The engine still requires **PowerShell 7**
+and Administrator rights for operations that change VPN/RAS state.
+
+The reference script uses the version-neutral name
+`Test-FreeSstpServers.ps1`. A compatibility shim at the old
+`Test-FreeSstpServers_v16_1.ps1` name forwards all arguments, so existing
+shortcuts and scripts keep working.
+
+### From the repository
+
 ```powershell
 # 1. Open PowerShell 7 as Administrator and go to the repository folder.
 cd C:\path\to\Test-FreeSstpServers
 
 # 2. Read the full built-in help.
-.\Test-FreeSstpServers_v16_1.ps1 -Help
+.\Test-FreeSstpServers.ps1 -Help
 
 # 3. Inventory existing VPN profiles. Nothing is dialed or changed.
-.\Test-FreeSstpServers_v16_1.ps1 -ListExisting
+.\Test-FreeSstpServers.ps1 -ListExisting
 
 # 4. Safest first maintenance run: test existing SSTP profiles, delete nothing.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -ReportOnly
+.\Test-FreeSstpServers.ps1 -VerifyExisting -ReportOnly
 
 # 5. Normal test: use the server list copied to the clipboard.
 #    Plain host lists such as Delta-Kronecker sstp_hosts.txt are supported.
 #    If the clipboard is empty or unusable, the primary list, VPN Gate, and
 #    final plain host list are tried in order before the source prompt.
 #    Non-443 ports only, at most 30 servers, install the best 3.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount 3
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount 3
 ```
 
 On a fresh machine without a list to copy, the normal launcher falls back automatically. You can also run the script directly without `-UseClipboard`; it fetches the primary list immediately:
 
 ```powershell
-.\Test-FreeSstpServers_v16_1.ps1 -PortMode Non443 -MaxServers 10
+.\Test-FreeSstpServers.ps1 -PortMode Non443 -MaxServers 10
 ```
 
 The repository also includes double-click launchers that request elevation automatically:
@@ -204,35 +227,35 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 
 ```powershell
 # Fetch and save a snapshot without testing anything.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -ListOnly
+.\Test-FreeSstpServers.ps1 -UseClipboard -ListOnly
 
 # Re-test a saved snapshot without downloading the list again.
-.\Test-FreeSstpServers_v16_1.ps1 -ServerListCsv .\sstp_server_list_20261105_065304.csv -MaxServers 5 -AddBestVpnCount 0
+.\Test-FreeSstpServers.ps1 -ServerListCsv .\sstp_server_list_20261105_065304.csv -MaxServers 5 -AddBestVpnCount 0
 
 # Test only VPN Gate endpoints.
-.\Test-FreeSstpServers_v16_1.ps1 -ExtraSourceOnly -PortMode Non443 -MaxServers 30
+.\Test-FreeSstpServers.ps1 -ExtraSourceOnly -PortMode Non443 -MaxServers 30
 
 # Test only the plain Delta-Kronecker host list.
-.\Test-FreeSstpServers_v16_1.ps1 -FinalFallbackOnly -PortMode All -MaxServers 30
+.\Test-FreeSstpServers.ps1 -FinalFallbackOnly -PortMode All -MaxServers 30
 
 # Longer run: three download samples, speed-first ranking, add five profiles.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 10 -RankMode Speed -SpeedSamples 3 -AddBestVpnCount 5
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 10 -RankMode Speed -SpeedSamples 3 -AddBestVpnCount 5
 
 # Try SSTP even when the TCP probe times out (but not when it is refused).
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -TrySstpAfterTcpTimeout -MaxServers 10
+.\Test-FreeSstpServers.ps1 -UseClipboard -TrySstpAfterTcpTimeout -MaxServers 10
 
 # Existing-profile maintenance with the conservative removal policy.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -ExistingRemovalMode Conservative
+.\Test-FreeSstpServers.ps1 -VerifyExisting -ExistingRemovalMode Conservative
 
 # Rank working profiles by measured speed; press Enter for TOP 3 or type ALL/TOP N.
-.\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -KeepBestExisting
+.\Test-FreeSstpServers.ps1 -VerifyExisting -KeepBestExisting
 
 # Also evaluate exit-IP purity (Basic provider, no key) and rank by speed + purity.
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -RankMode BalancedClean
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -RankMode BalancedClean
 
 # IPQS provider with your own key, plus IPv6/DNS leak checks.
 $env:SSTP_IPQS_API_KEY = '<your key>'
-.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -IpQualityProvider IPQS -LeakCheck
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -IpQualityProvider IPQS -LeakCheck
 ```
 
 > The default final fallback list publishes only port-443 endpoints. If `-PortMode Non443` would discard all of them, the script asks for confirmation before continuing with port 443 for that last-resort run.
@@ -286,15 +309,18 @@ All 49 parameters, their ranges, defaults, and validation rules are documented i
 
 ```text
 .
-├── Test-FreeSstpServers_v16_1.ps1   Reference implementation
+├── Test-FreeSstpServers.ps1         Reference implementation (version-neutral name)
+├── Test-FreeSstpServers_v16_1.ps1   Legacy-name compatibility shim
 ├── gui/                             Optional WPF graphical interface
 ├── tests/                           Pester tests (pure helpers, mocked providers)
-├── .github/workflows/ci.yml         PSScriptAnalyzer + Pester + GUI build on Windows
+├── tools/Package-Release.ps1        Builds the portable release ZIP locally
+├── .github/workflows/ci.yml         PSScriptAnalyzer + Pester + GUI build/publish on Windows
 ├── Run-Normal.cmd                   Elevated normal-run launcher
 ├── Run-ListExisting.cmd             Elevated inventory launcher
 ├── Run-ReportOnly.cmd               Elevated report-only launcher
 ├── Run-ApplyRemovals.cmd            Elevated removal + top-N retention launcher
 ├── docs/
+│   ├── images/gui-main.png          GUI screenshot (synthetic sample data)
 │   ├── SPECIFICATION.md             Normative reimplementation specification
 │   ├── PORTING.md                   Porting guide and API mapping
 │   ├── PORTING-PROMPT.md            Ready-to-use AI prompt for ports

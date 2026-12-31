@@ -16,6 +16,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers_v16_1.ps1" -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount -1 -PromptIpQuality
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers.ps1" -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount -1 -PromptIpQuality
 echo.
 pause
