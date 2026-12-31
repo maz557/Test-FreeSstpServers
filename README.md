@@ -17,7 +17,7 @@ to the launcher prompt), and only the VPN exit IP — never your real baseline
 IP — is sent. CLI ranking, the save-count prompt, and existing-profile
 deletion safety rules are unchanged.
 
-![Test-FreeSstpServers WPF GUI showing sample results](docs/images/gui-main.png)
+![Test-FreeSstpServers WPF GUI showing sample results](docs/images/gui-main-v16.9.0.png)
 
 *The optional WPF GUI, shown with synthetic sample results loaded from a CSV.
 Only eligible rows are shown by default; check rows manually or click
@@ -332,7 +332,7 @@ All 50 parameters, their ranges, defaults, and validation rules are documented i
 ├── Run-ReportOnly.cmd               Elevated report-only launcher
 ├── Run-ApplyRemovals.cmd            Elevated removal + top-N retention launcher
 ├── docs/
-│   ├── images/gui-main.png          GUI screenshot (synthetic sample data)
+│   ├── images/gui-main-v16.9.0.png  GUI screenshot (synthetic sample data)
 │   ├── SPECIFICATION.md             Normative reimplementation specification
 │   ├── PORTING.md                   Porting guide and API mapping
 │   ├── PORTING-PROMPT.md            Ready-to-use AI prompt for ports

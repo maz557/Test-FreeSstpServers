@@ -1,6 +1,6 @@
 # Test-FreeSstpServers GUI (WPF)
 
-![Test-FreeSstpServers WPF GUI showing sample results](../docs/images/gui-main.png)
+![Test-FreeSstpServers WPF GUI showing sample results](../docs/images/gui-main-v16.9.0.png)
 
 A Windows desktop front-end for the existing PowerShell engine
 (`Test-FreeSstpServers.ps1`). The GUI does not reimplement any network
