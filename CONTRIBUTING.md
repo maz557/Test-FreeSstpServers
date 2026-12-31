@@ -30,7 +30,7 @@ The following are part of the public behavior contract:
 
 A pull request that changes any of these needs an explicit compatibility
 discussion in an issue first. Improvements that do not preserve the documented
-v16.8.0 behavior contract belong in a future major version.
+v16.9.0 behavior contract belong in a future major version.
 
 ## Development setup
 

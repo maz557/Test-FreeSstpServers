@@ -1,6 +1,6 @@
 # AI Porting Prompt
 
-> **Purpose.** This file is a ready-to-use brief for an AI coding assistant that will reimplement `Test-FreeSstpServers v16.8.0` in another programming language. It does not replace the normative specification; it tells the assistant how to read and apply it. The result must behave like v16.8.0, not merely compile.
+> **Purpose.** This file is a ready-to-use brief for an AI coding assistant that will reimplement `Test-FreeSstpServers v16.9.0` in another programming language. It does not replace the normative specification; it tells the assistant how to read and apply it. The result must behave like v16.9.0, not merely compile.
 
 ---
 
@@ -21,7 +21,7 @@ The prompt assumes the assistant can read the repository. If your tool cannot re
 - The tool is **Windows-only** because it uses `VpnClient`, `rasdial.exe`, the RAS phonebook, and Windows public-IP behavior. A non-Windows port can reuse the parsers, scorer, CSV writer, and CLI, but cannot provide the VPN workflows without a Windows host or a Windows VM.
 - `docs/SPECIFICATION.md` is the **normative contract**. If the reference script and the specification ever disagree, stop and report the conflict; do not guess.
 - The reference script is **behavior to match**, not code to translate line by line. A port may use different modules, classes, or idioms.
-- Appendix E of `docs/SPECIFICATION.md` is normative for v16.8.0: optional exit-IP quality checks, `Clean` / `BalancedClean` ranking, `-MinPurityScore`, `-LeakCheck`, the 18 appended CSV columns, and the GUI safety rules. These additions are opt-in; without them, behavior and ranking must match the v16.5.1 baseline described below.
+- Appendix E of `docs/SPECIFICATION.md` is normative for v16.8.0: optional exit-IP quality checks, `Clean` / `BalancedClean` ranking, `-MinPurityScore`, `-LeakCheck`, the 18 appended CSV columns, and the GUI safety rules. Appendix F is normative for v16.9.0: the standalone `-InstallSelectionCsv` mode and the GUI two-phase selection flow. These additions are opt-in; without them, behavior and ranking must match the v16.5.1 baseline described below.
 - The published engine accepts a download sample when curl receives **real bytes over HTTP 2xx**, even if the full requested transfer is cut short. `DownloadComplete=False` must not reject the server.
 - Clipboard input may be an HTML table, VPN Gate text, or a plain newline-separated `host[:port]` list with optional `#` comments and `=== Country ===` sections. A valid clipboard list is authoritative and skips every network source.
 - If the clipboard is empty or unusable, the normal launchers try the primary source, then the VPN Gate supplementary source, then the final plain host list, stopping at the first source that yields servers. The interactive `V` / `C` / `H` / `Q` source prompt appears only after all of those sources fail.
@@ -37,7 +37,7 @@ The prompt assumes the assistant can read the repository. If your tool cannot re
 ## 3. Copy-paste prompt
 
 ```text
-You are implementing a behavior-compatible port of Test-FreeSstpServers v16.8.0.
+You are implementing a behavior-compatible port of Test-FreeSstpServers v16.9.0.
 
 Target language: <TARGET_LANGUAGE>
 Target runtime and OS: <TARGET_RUNTIME_AND_OS>
@@ -251,9 +251,9 @@ After the assistant responds, send the full prompt in [Section 3](#3-copy-paste-
 - [ ] CSV header comparison is automated.
 - [ ] Safety tests are automated or documented as manual VM tests.
 - [ ] Known differences are listed in the port's README.
-- [ ] The port's documentation states that it is based on v16.8.0 behavior.
+- [ ] The port's documentation states that it is based on v16.9.0 behavior.
 - [ ] The port does not claim to be an official release unless the maintainer says so.
 
 ---
 
-*This prompt is a tool for implementers. It does not grant permission to change the v16.8.0 behavior contract.*
+*This prompt is a tool for implementers. It does not grant permission to change the v16.9.0 behavior contract.*

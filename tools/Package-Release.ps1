@@ -11,7 +11,7 @@ the documentation. The script engine still requires PowerShell 7 and
 Administrator rights for VPN/RAS changes.
 
 .PARAMETER Version
-Version label placed in the zip file name. Defaults to 16.8.0.
+Version label placed in the zip file name. Defaults to 16.9.0.
 
 .PARAMETER OutputDirectory
 Directory that receives the staging folder and the zip. Defaults to artifacts
@@ -27,7 +27,7 @@ pwsh -NoProfile -File .\tools\Package-Release.ps1
 [CmdletBinding()]
 param(
     [ValidatePattern('^[0-9]+(\.[0-9]+){1,3}$')]
-    [string]$Version = '16.8.0',
+    [string]$Version = '16.9.0',
 
     [string]$OutputDirectory = '',
 

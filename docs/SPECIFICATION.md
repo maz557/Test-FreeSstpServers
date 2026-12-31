@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.8.0 - Reimplementation Specification
+# Test-FreeSstpServers v16.9.0 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.8.0` |
-| Document version | `1.12` |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.9.0` |
+| Document version | `1.13` |
 | Date | 2026-12-31 |
-| Status | Baseline - v16.5.1 behavior plus the v16.8.0 combined release: optional exit-IP quality evaluation, optional IPv6/DNS leak checks, purity-aware ranking, and an optional WPF GUI. The normative additions are summarized in Appendix E; all earlier sections remain in force unless Appendix E says otherwise |
+| Status | Baseline - v16.5.1 behavior plus the v16.8.0 combined release (optional exit-IP quality evaluation, optional IPv6/DNS leak checks, purity-aware ranking, and an optional WPF GUI) and v16.9.0 two-phase GUI selection with validated selected-server install. The normative additions are summarized in Appendix E and Appendix F; all earlier sections remain in force unless those appendices say otherwise |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers.ps1` in this repository |
-| Reference size | 5,624 lines, 284,590 bytes |
+| Reference size | 5,770 lines, 291,790 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first; v16.5.1 adds the robust baseline lookup, virtual-tunnel detection, and reversible default-route repair in Section 6.2; v16.8.0 adds the optional exit-IP quality checks, leak checks, purity-aware ranking, appended CSV columns, and GUI described in Appendix E.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first; v16.5.1 adds the robust baseline lookup, virtual-tunnel detection, and reversible default-route repair in Section 6.2; v16.8.0 adds the optional exit-IP quality checks, leak checks, purity-aware ranking, appended CSV columns, and GUI described in Appendix E; v16.9.0 adds the two-phase GUI selection flow and the standalone `-InstallSelectionCsv` mode described in Appendix F.
 
 ### Normative language
 
@@ -97,7 +97,7 @@ Behavioral parity is more important than internal structure. A port MAY use diff
 
 A port is accepted when:
 
-1. All 49 parameters, aliases, defaults, and ranges match (42 through v16.5.1, plus the 7 v16.8.0 parameters in Appendix E).
+1. All 50 parameters, aliases, defaults, and ranges match (42 through v16.5.1, plus the 7 v16.8.0 parameters in Appendix E and the 1 v16.9.0 parameter in Appendix F).
 2. All validation rules `V1`–`V12` fire in the same order with the same messages.
 3. All status, verdict, planned-action, and action-taken strings match exactly.
 4. The four CSV schemas match exactly (61, 63, 8, and 7 columns; the 18 v16.8.0 columns are appended after the previous 43/45 and never move existing positions).
@@ -784,6 +784,7 @@ After merge and port filtering:
 | `-UseClipboard` | switch | false | Read the list from the clipboard; supports HTML tables, VPN Gate text, and plain `host[:port]` lists. |
 | `-HtmlFile` | string | `''` | Path to a saved HTML capture. |
 | `-ServerListCsv` | string | `''` | Path to a snapshot CSV; no web source is fetched. |
+| `-InstallSelectionCsv` | string | `''` | Standalone v16.9.0 install mode: path to a selection CSV; validates and installs only those rows; no fetch or test. See Appendix F. |
 | `-PriorityServer` | string | `''` | `host[:port]` to move to the front of the queue. |
 | `-ListOnly` | switch | false | Acquire, filter, sort, and save a snapshot, then exit. |
 | `-VerifyExisting` | switch | false | Standalone existing-profile verification, then exit. |
@@ -862,6 +863,7 @@ Password                  = vpn
 OutputCsv                 = ''
 HtmlFile                  = ''
 ServerListCsv             = ''
+InstallSelectionCsv       = ''
 PriorityServer            = ''
 AddBestVpnCount           = 3
 UseClipboard              = false
@@ -898,8 +900,10 @@ These rules run **before** any environment check and MUST preserve both their or
 | V8 | (`VerifyExisting` or `PruneFirst`) and (`ExtraSourceOnly` or `FinalFallbackOnly` or `ListOnly` or `ListExisting`) | `-VerifyExisting and -PruneFirst cannot be combined with -ExtraSourceOnly, -FinalFallbackOnly, -ListOnly, or -ListExisting.` |
 | V9 | `ListExisting` and (`VerifyExisting` or `PruneFirst` or `ListOnly` or `ExtraSourceOnly` or `FinalFallbackOnly`) | `-ListExisting is a standalone inventory command; do not combine it with other modes.` |
 | V10 | `ListExisting` and `ReportOnly` | `-ListExisting does not delete anything; -ReportOnly is not needed.` |
+| V13 | `InstallSelectionCsv` with `VerifyExisting`, `PruneFirst`, `ListExisting`, `ListOnly`, `ExtraSourceOnly`, `FinalFallbackOnly`, `ReportOnly`, or `UseClipboard` | `-InstallSelectionCsv is a standalone install mode; do not combine it with verification, listing, clipboard, or test-source options.` |
+| V14 | `InstallSelectionCsv` with non-empty `ServerListCsv` or `HtmlFile` | `-InstallSelectionCsv cannot be combined with -ServerListCsv or -HtmlFile.` |
 
-**Evaluation order:** V1 → V2 → V3/V4/V5 → V6 → V11 → V12 → V7 → V8 → V9 → V10. The new V11/V12 checks run before the older V7–V10 checks so a new-mode mistake is reported precisely; all existing valid and invalid combinations keep their previous messages.
+**Evaluation order:** V1 → V2 → V3/V4/V5 → V6 → V11 → V12 → V7 → V8 → V9 → V10 → V13 → V14. The new V11/V12 checks run before the older V7–V10 checks so a new-mode mistake is reported precisely; V13/V14 follow V10 and precede the purity/rank-option checks; all existing valid and invalid combinations keep their previous messages.
 
 ### 5.8. Valid mode matrix
 
@@ -914,6 +918,7 @@ These rules run **before** any environment check and MUST preserve both their or
 | Prune dry-run | `-PruneFirst -ReportOnly` | Existing-profile phase without deletion + new-server test | Two CSVs |
 | List only | `-ListOnly` | Acquire/sort/save snapshot | `sstp_server_list_<ts>.csv` |
 | Snapshot test | `-ServerListCsv <path>` | Test from CSV; no web | Results CSV |
+| Selection install | `-InstallSelectionCsv <path>` | Validate selected confirmed rows and add only those profiles; no fetch or test | Console |
 | Clipboard | `-UseClipboard` | Clipboard (HTML, VPN Gate text, or plain list) → primary → extra → final | Results CSV |
 | Extra only | `-ExtraSourceOnly` | VPN Gate only | Results CSV |
 | Final only | `-FinalFallbackOnly` | Plain list only | Results CSV |
@@ -3071,8 +3076,9 @@ appendix, this appendix wins.
 
 `-RankMode` gains `Clean` (purity only) and `BalancedClean`
 (50% speed, 20% latency, 30% purity). `Speed`, `Balanced`, and `Latency`
-formulas are unchanged. The script now defines 49 parameters in total
-(42 through v16.5.1 plus the 7 parameters above).
+formulas are unchanged. v16.8.0 defined 49 parameters in total (42 through
+v16.5.1 plus the 7 parameters above); v16.9.0 adds
+`-InstallSelectionCsv` in Appendix F for 50.
 
 ### E.2. Rules
 
@@ -3155,6 +3161,22 @@ opt-in with its privacy explanation visible before it runs. The GUI UI and
 all public documentation are English-only. The command line remains fully
 supported.
 
+For new-server results the GUI implements a two-phase flow. **Test new
+servers** runs the script with `-AddBestVpnCount 0` and never installs during
+the test. After the results CSV loads, **Only installable** is on by default:
+a row is eligible only when it is a new-server result with Status
+`WORKING_TUNNEL_AND_INTERNET` and a usable positive `DownloadMbps` (and meets
+`-MinPurityScore` when quality is enabled). Ineligible rows are dimmed with
+disabled checkboxes and an explanatory tooltip; unchecking **Only installable**
+reveals them, and they remain in the CSV/log. **Select top N** clears the
+selection and ticks the top N eligible rows using the current rank mode and
+Auto-select N (DownloadMbps descending; `SelectionScore` descending in
+`Clean` / `BalancedClean`, matching the CLI install order). The user may
+tick or untick any eligible rows manually, then **Install selected** writes a
+temporary selection CSV and invokes
+`-InstallSelectionCsv <temp-file> [-MinPurityScore <n>]`. The selection
+counter shows "X selected of Y eligible".
+
 Hidden GUI actions (Test new servers, Report only, List existing) set
 `SSTP_NON_INTERACTIVE=1` for the child script. In that mode the script MUST
 NOT call `Read-Host` on an invisible console: baseline confirmations continue
@@ -3177,13 +3199,104 @@ arguments and exit code, so existing shortcuts keep working. The `.cmd`
 launchers call `Test-FreeSstpServers.ps1`.
 
 The portable release package is
-`Test-FreeSstpServers-v16.8.0-win-x64.zip` (built by
+`Test-FreeSstpServers-v16.9.0-win-x64.zip` (built by
 `tools/Package-Release.ps1` or the CI publish job). It contains the
 self-contained single-file GUI executable at the package root, the script,
 the shim, the four launchers, `README.md`, `CHANGELOG.md`, `SECURITY.md`,
 `LICENSE`, `PACKAGE.txt`, and the `docs/` and `gui/` folders. The GUI in
 the package runs without a .NET Runtime installation; the engine still
 requires PowerShell 7 and Administrator rights for VPN/RAS changes.
+
+---
+
+## Appendix F. v16.9.0 additions (two-phase GUI selection and selected-server install)
+
+This appendix is normative for v16.9.0 and supplements the earlier sections.
+Without these additions, behavior MUST remain identical to v16.8.0.
+
+### F.1. `-InstallSelectionCsv` standalone mode
+
+- Type string, default `''`. When non-empty, the script MUST enter a
+  standalone install mode before `-ListExisting` and before any server-list
+  fetch or test: it does not fetch a list, does not dial or test a server, and
+  does not run the existing-profile verification phase.
+- Combination validation is defined by V13/V14 in Section 5.7. The mode still
+  requires the normal environment checks (Windows, PowerShell 7,
+  Administrator, `VpnClient`, `curl.exe`, `rasdial.exe`).
+- The path is normalized with `GetFullPath` and must exist as a file. Rows
+  are read with `Import-Csv`. An empty file throws
+  `Selection CSV contains no selected server rows.`
+- Required columns are `Host`, `Port`, `Status`, and `DownloadMbps`. A
+  missing required column throws
+  `Selection CSV is missing required column '<name>'.`
+- Each row is validated in file order before ANY profile is added. If any row
+  fails, the whole batch aborts with a clear error and no profile is added:
+  - `Host` must pass `Test-SstpHostName` (brackets around an IPv6 literal
+    are stripped first).
+  - `Port` must be an integer from 1 through 65535.
+  - `Status` must equal `WORKING_TUNNEL_AND_INTERNET` exactly. Otherwise the
+    error says the row `is not installable because Status is '<status>'.`
+  - `DownloadMbps` must parse as a finite positive invariant-culture number.
+    Zero, empty, negative, NaN, or infinite values throw a message containing
+    `no usable download measurement`.
+  - When `-MinPurityScore` is greater than 0, `PurityScore` must parse and be
+    at least that threshold; otherwise the row is rejected with a message
+    containing `MinPurityScore`. This validation is permitted even when
+    `-IpQualityCheck` is not passed because the selection CSV already carries
+    the results of the test phase.
+- Duplicate endpoints are merged by case-insensitive `host:port`; only the
+  first occurrence is kept.
+- Each validated row becomes an install record with canonical
+  `Server = Format-SstpServerAddress -HostName <Host> -Port <Port>` plus
+  `Country`, `Source`, `Host`, `Port`, `VPNLatencyMs`, `DownloadMbps`,
+  `SelectionScore`, `PurityScore`, and `Status` (from the selection row;
+  optional CSV columns default to empty/null).
+- Profile creation uses the SAME installer helper as the normal
+  `-AddBestVpnCount` path: same profile naming (country + host, `-p<port>`
+  for non-443), same sanitization, same duplicate detection across existing
+  per-user profiles by name or canonical host:port, same `Add-VpnConnection`
+  SSTP options, same stored-address/port/TunnelType verification, same
+  `-Username`/`-Password` credential storage, and same warnings. Existing
+  profiles are never overwritten or deleted.
+- The console heading is
+  `=========== ADDING <N> SELECTED SERVER(S) TO WINDOWS VPN ===========` and
+  the run ends with
+  `SELECTION INSTALL run finished. No server test was run; only the selected confirmed server(s) were processed.`
+  Invalid selection rows throw before that heading is printed.
+- Selection CSVs use the 61-column new-server results schema (a filtered copy
+  of a results CSV), but only the columns above are required.
+
+### F.2. GUI two-phase selection
+
+- **Test new servers** MUST pass `-AddBestVpnCount 0`; testing must not add
+  profiles. After the test exits, the newest `sstp_test_results_*.csv` is
+  loaded into the table.
+- Eligibility is computed identically to F.1: new-server result (not an
+  existing-profile export), Status `WORKING_TUNNEL_AND_INTERNET`, positive
+  `DownloadMbps`, and when `-IpQualityCheck` and `-MinPurityScore > 0` are
+  active in the GUI, `PurityScore >= MinPurityScore`.
+- **Only installable** filters the table to eligible rows by default. If a
+  loaded CSV has zero eligible rows (for example, an existing-profile export
+  or an all-failed run), the filter turns off automatically so the rows remain
+  visible.
+- Ineligible rows always have disabled checkboxes and a tooltip/details line
+  with the reason. Rows removed from eligibility have their selection cleared.
+- **Select top N** clears all picks, sorts eligible rows with the CLI install
+  order (DownloadMbps descending, then SelectionScore descending; in
+  `Clean`/`BalancedClean`, SelectionScore descending then DownloadMbps
+  descending), and selects the first N where N is the clamped Auto-select
+  count (0-20; 0 selects nothing). Stable order is preserved for ties.
+- Users may toggle eligible rows manually. **Clear selection** clears all.
+  The selection summary reads `<selected> selected of <eligible> eligible`.
+- **Install selected** writes the selected rows' original CSV fields to a
+  temporary UTF-8 (no BOM) selection CSV and runs
+  `-InstallSelectionCsv <temp-csv>` (plus `-MinPurityScore <n>` when the
+  quality check is enabled and the threshold is above 0), with
+  `SSTP_NON_INTERACTIVE=1` and captured stdout/stderr. It does not reload or
+  clear the table; the process log and exit code are shown, and the temporary
+  file is deleted afterward.
+- Manual selection is not an authorization to delete existing profiles; all
+  existing-profile removal rules remain unchanged.
 
 ---
 

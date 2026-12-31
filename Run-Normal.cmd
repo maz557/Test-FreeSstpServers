@@ -1,5 +1,5 @@
 @echo off
-rem v16.8.0 launcher: normal server test (v16 engine) using the clipboard list.
+rem v16.9.0 launcher: normal server test (v16 engine) using the clipboard list.
 rem Plain host lists such as Delta-Kronecker sstp_hosts.txt are supported.
 rem After the test, the script shows the download results (fastest first) and
 rem asks how many top confirmed servers to add (Enter = 3, 0-20; 0 adds none).

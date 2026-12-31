@@ -1,4 +1,4 @@
-# v16.8.0: v16.5.1 + optional exit-IP quality/leak checks and GUI companion.
+# v16.9.0: v16.8.0 + two-phase GUI selection and selected-server install mode.
 #      - -IpQualityCheck (opt-in, default off) evaluates only the confirmed
 #        tunnel exit IP, never the user's real baseline IP. Providers: Basic
 #        (keyless estimate) or IPQS (user's own API key via environment).
@@ -328,6 +328,18 @@
     Path to a server-list CSV snapshot written by a previous run. When supplied,
     the page is not downloaded and the clipboard is not read.
 
+.PARAMETER InstallSelectionCsv
+    Standalone two-phase install mode. Path to a selection CSV (normally a
+    filtered copy of a results CSV) whose rows are the servers the user chose
+    to add to Windows VPN. No server list is fetched and no server is tested.
+    Every row is validated first: it must be a confirmed
+    WORKING_TUNNEL_AND_INTERNET result with a usable DownloadMbps value, and it
+    must satisfy -MinPurityScore when that filter is above 0. Invalid rows abort
+    the whole batch before any profile is added. Duplicate host:port rows are
+    merged, existing Windows profiles are skipped, and -Username/-Password are
+    stored as usual. Cannot be combined with test, verify, list, clipboard, or
+    HTML/snapshot source options.
+
 .PARAMETER PriorityServer
     host[:port] of a server to move to the first position after the PING sort.
     Useful for calibration with a known-good server. If the address is not found,
@@ -570,7 +582,7 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.8.0
+    Version  : v16.9.0
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
     Balanced or Latency. For Speed/Balanced/Latency the confirmed table and
@@ -609,6 +621,7 @@ param(
     [string]$OutputCsv = '',
     [string]$HtmlFile = '',
     [string]$ServerListCsv = '',
+    [string]$InstallSelectionCsv = '',
     [string]$PriorityServer = '',
     [ValidateRange(-1, 20)] [int]$AddBestVpnCount = 3,
     [switch]$UseClipboard,
@@ -682,10 +695,21 @@ if ($ListExisting -and ($VerifyExisting -or $PruneFirst -or $ListOnly -or $Extra
 if ($ListExisting -and $ReportOnly) {
     throw '-ListExisting does not delete anything; -ReportOnly is not needed.'
 }
-if ($MinPurityScore -gt 0 -and -not ($IpQualityCheck -or $PromptIpQuality)) {
+if (-not [string]::IsNullOrWhiteSpace($InstallSelectionCsv)) {
+    if ($VerifyExisting -or $PruneFirst -or $ListExisting -or $ListOnly -or
+        $ExtraSourceOnly -or $FinalFallbackOnly -or $ReportOnly -or $UseClipboard) {
+        throw '-InstallSelectionCsv is a standalone install mode; do not combine it with verification, listing, clipboard, or test-source options.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ServerListCsv) -or -not [string]::IsNullOrWhiteSpace($HtmlFile)) {
+        throw '-InstallSelectionCsv cannot be combined with -ServerListCsv or -HtmlFile.'
+    }
+}
+if ($MinPurityScore -gt 0 -and -not ($IpQualityCheck -or $PromptIpQuality) -and
+    [string]::IsNullOrWhiteSpace($InstallSelectionCsv)) {
     throw '-MinPurityScore requires -IpQualityCheck or -PromptIpQuality.'
 }
-if ($RankMode -in @('Clean', 'BalancedClean') -and -not ($IpQualityCheck -or $PromptIpQuality)) {
+if ($RankMode -in @('Clean', 'BalancedClean') -and -not ($IpQualityCheck -or $PromptIpQuality) -and
+    [string]::IsNullOrWhiteSpace($InstallSelectionCsv)) {
     throw "-RankMode $RankMode requires -IpQualityCheck or -PromptIpQuality."
 }
 
@@ -4318,7 +4342,264 @@ Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Displ
     }
 }
 
+function Read-SstpSelectionCsv {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [double]$MinPurityScore = 0
+    )
+
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+        throw "Selection CSV was not found: $fullPath"
+    }
+    $rows = @(Import-Csv -LiteralPath $fullPath)
+    if ($rows.Count -eq 0) { throw 'Selection CSV contains no selected server rows.' }
+    $columns = @($rows[0].PSObject.Properties.Name)
+    foreach ($requiredColumn in @('Host', 'Port', 'Status', 'DownloadMbps')) {
+        if ($columns -notcontains $requiredColumn) {
+            throw "Selection CSV is missing required column '$requiredColumn'."
+        }
+    }
+
+    $records = [System.Collections.Generic.List[object]]::new()
+    $seenEndpoints = @{}
+    $rowNumber = 0
+    foreach ($row in $rows) {
+        $rowNumber++
+        $hostName = ([string]$row.Host).Trim().TrimEnd('.')
+        if ($hostName.StartsWith('[') -and $hostName.EndsWith(']')) {
+            $hostName = $hostName.Substring(1, $hostName.Length - 2)
+        }
+        if (-not (Test-SstpHostName $hostName)) {
+            throw "Selection CSV row ${rowNumber}: invalid Host '$([string]$row.Host)'."
+        }
+        $port = 0
+        if (-not [int]::TryParse(([string]$row.Port).Trim(), [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+            throw "Selection CSV row ${rowNumber}: invalid Port '$([string]$row.Port)'."
+        }
+        $status = ([string]$row.Status).Trim()
+        if ($status -ne 'WORKING_TUNNEL_AND_INTERNET') {
+            throw "Selection CSV row ${rowNumber}: '$hostName`:$port' is not installable because Status is '$status'."
+        }
+        $downloadMbps = 0.0
+        $downloadText = ([string]$row.DownloadMbps).Trim()
+        if (-not [double]::TryParse($downloadText, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$downloadMbps) -or
+            [double]::IsNaN($downloadMbps) -or [double]::IsInfinity($downloadMbps) -or $downloadMbps -le 0) {
+            throw "Selection CSV row ${rowNumber}: '$hostName`:$port' has no usable download measurement."
+        }
+        $purityScore = $null
+        if ($columns -contains 'PurityScore') {
+            $purityText = ([string]$row.PurityScore).Trim()
+            if ($purityText.Length -gt 0) {
+                $parsedPurity = 0.0
+                if ([double]::TryParse($purityText, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedPurity)) {
+                    $purityScore = $parsedPurity
+                }
+            }
+        }
+        if ($MinPurityScore -gt 0 -and ($null -eq $purityScore -or [double]$purityScore -lt $MinPurityScore)) {
+            throw "Selection CSV row ${rowNumber}: '$hostName`:$port' is below -MinPurityScore $MinPurityScore or has no purity score."
+        }
+        $endpointKey = ("{0}:{1}" -f $hostName.ToLowerInvariant(), $port)
+        if ($seenEndpoints.ContainsKey($endpointKey)) { continue }
+        $seenEndpoints[$endpointKey] = $true
+
+        $latencyValue = $null
+        if ($columns -contains 'VPNLatencyMs') {
+            $latencyText = ([string]$row.VPNLatencyMs).Trim()
+            if ($latencyText.Length -gt 0) {
+                $parsedLatency = 0.0
+                if ([double]::TryParse($latencyText, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedLatency)) {
+                    $latencyValue = $parsedLatency
+                }
+            }
+        }
+        $scoreValue = $null
+        if ($columns -contains 'SelectionScore') {
+            $scoreText = ([string]$row.SelectionScore).Trim()
+            if ($scoreText.Length -gt 0) {
+                $parsedScore = 0.0
+                if ([double]::TryParse($scoreText, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedScore)) {
+                    $scoreValue = $parsedScore
+                }
+            }
+        }
+        $country = if ($columns -contains 'Country') { ([string]$row.Country).Trim() } else { '' }
+        $records.Add([pscustomobject]@{
+            Country        = $country
+            Source         = if ($columns -contains 'Source') { ([string]$row.Source).Trim() } else { '' }
+            Server         = Format-SstpServerAddress -HostName $hostName -Port $port
+            Host           = $hostName
+            Port           = $port
+            VPNLatencyMs   = $latencyValue
+            DownloadMbps   = $downloadMbps
+            SelectionScore = $scoreValue
+            PurityScore    = $purityScore
+            Status         = $status
+        })
+    }
+    if ($records.Count -eq 0) { throw 'Selection CSV contains no usable selected server rows.' }
+    return @($records)
+}
+
+function Add-SstpVpnProfilesFromRecords {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'RAS phonebook credentials are plain strings by design and are never written to CSV files or logs.')]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Servers,
+        [string]$Username = 'vpn',
+        [string]$Password = 'vpn',
+        [string]$FailureMessage = 'None of the top servers could be added to the Windows VPN list.'
+    )
+
+    if ($null -eq $Servers -or $Servers.Count -eq 0) { return }
+    $addedNames = @()
+    $skippedExisting = @()
+    $existingProfiles = @()
+    try { $existingProfiles = @(Get-VpnConnection -ErrorAction SilentlyContinue) } catch { $existingProfiles = @() }
+
+    foreach ($srv in $Servers) {
+        # Reuse the canonical resolver so IPv6 gets bracketed correctly and
+        # host/port are consistent with what the test phase used.
+        try {
+            $target = Resolve-SstpServerTarget -Server $srv
+        } catch {
+            Write-Warning ("Could not resolve '{0}': {1}" -f $srv.Server, $_.Exception.GetBaseException().Message)
+            continue
+        }
+
+        $serverAddress = $target.ServerAddress
+        $portUsed = $target.Port
+        $hostForName = $target.Host
+
+        # New profile names combine the country with the server host so the
+        # installed entry is recognizable in Windows Settings. A missing
+        # country name uses a stable fallback instead of an empty prefix.
+        $countryForName = ([string]$srv.Country).Trim()
+        if ([string]::IsNullOrWhiteSpace($countryForName)) { $countryForName = 'Unknown' }
+        $countryForName = $countryForName -replace '[\x00-\x1F\x7F]', ' '
+        $countryForName = ($countryForName -replace '\s+', ' ').Trim()
+        if ([string]::IsNullOrWhiteSpace($countryForName)) { $countryForName = 'Unknown' }
+
+        $baseProfileName = $hostForName.TrimEnd('.')
+        if ([string]::IsNullOrWhiteSpace($baseProfileName)) {
+            $baseProfileName = $serverAddress -replace '^\[|\](?::\d+)?$|:\d+$', ''
+        }
+        if ([string]::IsNullOrWhiteSpace($baseProfileName)) { continue }
+        $baseProfileName = "${countryForName} - ${baseProfileName}"
+        $newProfileName = if ($portUsed -eq 443) { $baseProfileName } else { "${baseProfileName}-p${portUsed}" }
+        if ([string]::IsNullOrWhiteSpace($newProfileName)) { continue }
+        # Sanitize characters that are invalid or inconvenient in Windows profile names
+        $newProfileName = $newProfileName -replace '[\\/:*?"<>|\[\]]', '_'
+        $newProfileName = $newProfileName.Trim()
+
+        # Skip duplicates: same profile name or another profile pointing to
+        # the same host/port pair. Never overwrite an existing profile.
+        $matchingProfile = $null
+        foreach ($existing in $existingProfiles) {
+            if ([string]$existing.Name -ieq $newProfileName) {
+                $matchingProfile = $existing
+                break
+            }
+            try {
+                $existingParsed = Parse-SstpServerAddress -Text ([string]$existing.ServerAddress)
+                if ($existingParsed -and
+                    $existingParsed.Host.TrimEnd('.') -ieq $hostForName.TrimEnd('.') -and
+                    [int]$existingParsed.Port -eq [int]$portUsed) {
+                    $matchingProfile = $existing
+                    break
+                }
+            } catch { }
+        }
+
+        if ($matchingProfile) {
+            $skipName = [string]$matchingProfile.Name
+            Write-Host ("Skipping duplicate profile '{0}' (a Windows VPN entry already uses {1})." -f $skipName, $serverAddress) -ForegroundColor DarkYellow
+            if (-not [string]::IsNullOrWhiteSpace($skipName)) { $skippedExisting += $skipName }
+            continue
+        }
+
+        Write-Host ("Adding profile '{0}' -> address='{1}' (port={2}, {3}, latency {4} ms, ~{5} Mbps, score {6})" -f `
+            $newProfileName, $serverAddress, $portUsed, $srv.Country, $srv.VPNLatencyMs, $srv.DownloadMbps, $srv.SelectionScore) -ForegroundColor Cyan
+
+        try {
+            Add-VpnConnection -Name $newProfileName `
+                -ServerAddress $serverAddress `
+                -TunnelType SSTP `
+                -AuthenticationMethod 'MSChapv2' `
+                -EncryptionLevel Optional `
+                -RememberCredential | Out-Null
+
+            Set-VpnConnection -Name $newProfileName -RememberCredential $true -Force -ErrorAction Stop | Out-Null
+
+            $verify = Get-VpnConnection -Name $newProfileName -ErrorAction Stop
+            if (-not $verify) {
+                throw "Windows did not return the newly saved VPN profile '$newProfileName'."
+            }
+            $savedParsed = Parse-SstpServerAddress -Text ([string]$verify.ServerAddress)
+            if (-not $savedParsed) {
+                throw "Windows stored an unrecognized ServerAddress '$($verify.ServerAddress)' for profile '$newProfileName'."
+            }
+            $savedHost = $savedParsed.Host
+            $savedPort = $savedParsed.Port
+            $portMismatch = ($savedPort -ne $portUsed) -or ($savedHost -ine $hostForName)
+            $rememberEnabled = [bool]$verify.RememberCredential
+            $profileColor = if ($portMismatch) { 'Red' } else { 'DarkGray' }
+            Write-Host ("  Stored: ServerAddress='{0}'  Port={1}  TunnelType={2}  RememberCredential={3}" -f `
+                $verify.ServerAddress, $savedPort, $verify.TunnelType, $rememberEnabled) -ForegroundColor $profileColor
+            if ($portMismatch) {
+                throw ("Windows stored host='{0}' port={1} but host='{2}' port={3} was requested." -f $savedHost, $savedPort, $hostForName, $portUsed)
+            }
+            if ([string]$verify.TunnelType -ne 'Sstp') {
+                throw "Windows stored TunnelType '$($verify.TunnelType)' instead of 'Sstp' for profile '$newProfileName'."
+            }
+            if (-not $rememberEnabled) {
+                Write-Warning "  RememberCredential could not be verified as enabled for '$newProfileName'."
+            }
+
+            # Store the configured username/password in the RAS phone-book
+            # entry so the profile can connect without a credential prompt.
+            try {
+                Set-VpnConnectionCredentials -ProfileName $newProfileName -UserName $Username -Password $Password -Domain ''
+                Write-Host ("  Credentials stored: username '{0}', password set." -f $Username) -ForegroundColor DarkGray
+            } catch {
+                Write-Warning ("  Profile '{0}' was added, but credentials could not be stored: {1}" -f $newProfileName, $_.Exception.GetBaseException().Message)
+            }
+
+            $addedNames += $newProfileName
+        }
+        catch {
+            Write-Warning ("Could not add '{0}': {1}" -f $newProfileName, $_.Exception.GetBaseException().Message)
+        }
+    }
+
+    if ($addedNames.Count -gt 0) {
+        Write-Host ("`nSaved {0} new VPN profile(s) to Windows (names combine country and host; port kept in server address):" -f $addedNames.Count) -ForegroundColor Green
+        $addedNames | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Green }
+        if ($skippedExisting.Count -gt 0) {
+            Write-Host "`nSkipped duplicate profile(s) that already existed:" -ForegroundColor Yellow
+            $skippedExisting | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Yellow }
+        }
+        Write-Host ("`nUsername '{0}' and the configured password were stored in the Windows RAS phone-book entries." -f $Username) -ForegroundColor Cyan
+        Write-Host 'These profiles are ready to connect from Settings > Network & Internet > VPN without re-entering credentials.' -ForegroundColor DarkGray
+        Write-Host 'Verify with: Get-VpnConnection -Name <ProfileName> | Format-List *' -ForegroundColor DarkGray
+    } elseif ($skippedExisting.Count -gt 0) {
+        Write-Host "`nAll requested profile(s) already existed; nothing new was added." -ForegroundColor Yellow
+        $skippedExisting | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Yellow }
+    } elseif ($Servers.Count -gt 0) {
+        Write-Warning $FailureMessage
+    }
+}
+
 # ---- v16.1 phase entry point ----
+if (-not [string]::IsNullOrWhiteSpace($InstallSelectionCsv)) {
+    $selectedServers = @(Read-SstpSelectionCsv -Path $InstallSelectionCsv -MinPurityScore $MinPurityScore)
+    Write-Host ("`n=========== ADDING {0} SELECTED SERVER(S) TO WINDOWS VPN ===========" -f $selectedServers.Count) -ForegroundColor Green
+    Add-SstpVpnProfilesFromRecords -Servers $selectedServers -Username $Username -Password $Password -FailureMessage 'None of the selected servers could be added to the Windows VPN list.'
+    Write-Host ''
+    Write-Host 'SELECTION INSTALL run finished. No server test was run; only the selected confirmed server(s) were processed.' -ForegroundColor Green
+    return
+}
+
 if ($ListExisting) {
     Show-ExistingVpnProfiles
     return
@@ -5484,141 +5765,6 @@ if ($AddBestVpnCount -gt 0) {
             Write-Warning 'No confirmed working server was found. Nothing was added to the Windows VPN list.'
         }
     } else {
-        $addedNames = @()
-        $skippedExisting = @()
-        $existingProfiles = @()
-        try { $existingProfiles = @(Get-VpnConnection -ErrorAction SilentlyContinue) } catch { $existingProfiles = @() }
-
-        foreach ($srv in $topServers) {
-            # Reuse the canonical resolver so IPv6 gets bracketed correctly and
-            # host/port are consistent with what the test phase used.
-            try {
-                $target = Resolve-SstpServerTarget -Server $srv
-            } catch {
-                Write-Warning ("Could not resolve '{0}': {1}" -f $srv.Server, $_.Exception.GetBaseException().Message)
-                continue
-            }
-
-            $serverAddress = $target.ServerAddress
-            $portUsed = $target.Port
-            $hostForName = $target.Host
-
-            # New profile names combine the country with the server host so the
-            # installed entry is recognizable in Windows Settings. A missing
-            # country name uses a stable fallback instead of an empty prefix.
-            $countryForName = ([string]$srv.Country).Trim()
-            if ([string]::IsNullOrWhiteSpace($countryForName)) { $countryForName = 'Unknown' }
-            $countryForName = $countryForName -replace '[\x00-\x1F\x7F]', ' '
-            $countryForName = ($countryForName -replace '\s+', ' ').Trim()
-            if ([string]::IsNullOrWhiteSpace($countryForName)) { $countryForName = 'Unknown' }
-
-            $baseProfileName = $hostForName.TrimEnd('.')
-            if ([string]::IsNullOrWhiteSpace($baseProfileName)) {
-                $baseProfileName = $serverAddress -replace '^\[|\](?::\d+)?$|:\d+$', ''
-            }
-            if ([string]::IsNullOrWhiteSpace($baseProfileName)) { continue }
-            $baseProfileName = "${countryForName} - ${baseProfileName}"
-            $newProfileName = if ($portUsed -eq 443) { $baseProfileName } else { "${baseProfileName}-p${portUsed}" }
-            if ([string]::IsNullOrWhiteSpace($newProfileName)) { continue }
-            # Sanitize characters that are invalid or inconvenient in Windows profile names
-            $newProfileName = $newProfileName -replace '[\\/:*?"<>|\[\]]', '_'
-            $newProfileName = $newProfileName.Trim()
-
-            # Skip duplicates: same profile name or another profile pointing to
-            # the same host/port pair. Never overwrite an existing profile.
-            $matchingProfile = $null
-            foreach ($existing in $existingProfiles) {
-                if ([string]$existing.Name -ieq $newProfileName) {
-                    $matchingProfile = $existing
-                    break
-                }
-                try {
-                    $existingParsed = Parse-SstpServerAddress -Text ([string]$existing.ServerAddress)
-                    if ($existingParsed -and
-                        $existingParsed.Host.TrimEnd('.') -ieq $hostForName.TrimEnd('.') -and
-                        [int]$existingParsed.Port -eq [int]$portUsed) {
-                        $matchingProfile = $existing
-                        break
-                    }
-                } catch { }
-            }
-
-            if ($matchingProfile) {
-                $skipName = [string]$matchingProfile.Name
-                Write-Host ("Skipping duplicate profile '{0}' (a Windows VPN entry already uses {1})." -f $skipName, $serverAddress) -ForegroundColor DarkYellow
-                if (-not [string]::IsNullOrWhiteSpace($skipName)) { $skippedExisting += $skipName }
-                continue
-            }
-
-            Write-Host ("Adding profile '{0}' -> address='{1}' (port={2}, {3}, latency {4} ms, ~{5} Mbps, score {6})" -f `
-                $newProfileName, $serverAddress, $portUsed, $srv.Country, $srv.VPNLatencyMs, $srv.DownloadMbps, $srv.SelectionScore) -ForegroundColor Cyan
-
-            try {
-                Add-VpnConnection -Name $newProfileName `
-                    -ServerAddress $serverAddress `
-                    -TunnelType SSTP `
-                    -AuthenticationMethod 'MSChapv2' `
-                    -EncryptionLevel Optional `
-                    -RememberCredential | Out-Null
-
-                Set-VpnConnection -Name $newProfileName -RememberCredential $true -Force -ErrorAction Stop | Out-Null
-
-                $verify = Get-VpnConnection -Name $newProfileName -ErrorAction Stop
-                if (-not $verify) {
-                    throw "Windows did not return the newly saved VPN profile '$newProfileName'."
-                }
-                $savedParsed = Parse-SstpServerAddress -Text ([string]$verify.ServerAddress)
-                if (-not $savedParsed) {
-                    throw "Windows stored an unrecognized ServerAddress '$($verify.ServerAddress)' for profile '$newProfileName'."
-                }
-                $savedHost = $savedParsed.Host
-                $savedPort = $savedParsed.Port
-                $portMismatch = ($savedPort -ne $portUsed) -or ($savedHost -ine $hostForName)
-                $rememberEnabled = [bool]$verify.RememberCredential
-                $profileColor = if ($portMismatch) { 'Red' } else { 'DarkGray' }
-                Write-Host ("  Stored: ServerAddress='{0}'  Port={1}  TunnelType={2}  RememberCredential={3}" -f `
-                    $verify.ServerAddress, $savedPort, $verify.TunnelType, $rememberEnabled) -ForegroundColor $profileColor
-                if ($portMismatch) {
-                    throw ("Windows stored host='{0}' port={1} but host='{2}' port={3} was requested." -f $savedHost, $savedPort, $hostForName, $portUsed)
-                }
-                if ([string]$verify.TunnelType -ne 'Sstp') {
-                    throw "Windows stored TunnelType '$($verify.TunnelType)' instead of 'Sstp' for profile '$newProfileName'."
-                }
-                if (-not $rememberEnabled) {
-                    Write-Warning "  RememberCredential could not be verified as enabled for '$newProfileName'."
-                }
-
-                # Store the configured username/password in the RAS phone-book
-                # entry so the profile can connect without a credential prompt.
-                try {
-                    Set-VpnConnectionCredentials -ProfileName $newProfileName -UserName $Username -Password $Password -Domain ''
-                    Write-Host ("  Credentials stored: username '{0}', password set." -f $Username) -ForegroundColor DarkGray
-                } catch {
-                    Write-Warning ("  Profile '{0}' was added, but credentials could not be stored: {1}" -f $newProfileName, $_.Exception.GetBaseException().Message)
-                }
-
-                $addedNames += $newProfileName
-            }
-            catch {
-                Write-Warning ("Could not add '{0}': {1}" -f $newProfileName, $_.Exception.GetBaseException().Message)
-            }
-        }
-
-        if ($addedNames.Count -gt 0) {
-            Write-Host ("`nSaved {0} new VPN profile(s) to Windows (names combine country and host; port kept in server address):" -f $addedNames.Count) -ForegroundColor Green
-            $addedNames | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Green }
-            if ($skippedExisting.Count -gt 0) {
-                Write-Host "`nSkipped duplicate profile(s) that already existed:" -ForegroundColor Yellow
-                $skippedExisting | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Yellow }
-            }
-            Write-Host ("`nUsername '{0}' and the configured password were stored in the Windows RAS phone-book entries." -f $Username) -ForegroundColor Cyan
-            Write-Host 'These profiles are ready to connect from Settings > Network & Internet > VPN without re-entering credentials.' -ForegroundColor DarkGray
-            Write-Host 'Verify with: Get-VpnConnection -Name <ProfileName> | Format-List *' -ForegroundColor DarkGray
-        } elseif ($skippedExisting.Count -gt 0) {
-            Write-Host "`nAll requested profile(s) already existed; nothing new was added." -ForegroundColor Yellow
-            $skippedExisting | ForEach-Object { Write-Host ("  - {0}" -f $_) -ForegroundColor Yellow }
-        } elseif ($topServers.Count -gt 0) {
-            Write-Warning 'None of the top servers could be added to the Windows VPN list.'
-        }
+        Add-SstpVpnProfilesFromRecords -Servers $topServers -Username $Username -Password $Password
     }
 }

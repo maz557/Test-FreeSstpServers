@@ -81,13 +81,28 @@ public static class CsvParser
         Flag("IpIsTor", "Tor");
         Flag("IpIsHosting", "Hosting");
 
+        var status = Get(r, "Status", "Verdict", "Result");
+        var downloadMbps = GetDouble(r, "DownloadMbps");
+        var isNewServerResult = r.ContainsKey("Server") && r.ContainsKey("Status") &&
+                                r.ContainsKey("DownloadComplete") && r.ContainsKey("TcpReachable");
+        var eligibilityReason = "";
+        if (!isNewServerResult) eligibilityReason = "Not a new-server results row.";
+        else if (!string.Equals(status, "WORKING_TUNNEL_AND_INTERNET", StringComparison.Ordinal))
+            eligibilityReason = "Not confirmed for installation: " + (status.Length > 0 ? status : "no status");
+        else if (!(downloadMbps > 0)) eligibilityReason = "No usable download measurement.";
+        else eligibilityReason = "Confirmed with download measurement - eligible to install.";
+
         return new ResultRow
         {
+            IsNewServerResult = isNewServerResult,
+            IsInstallable = eligibilityReason.StartsWith("Confirmed", StringComparison.Ordinal),
+            EligibilityReason = eligibilityReason,
             Host = Get(r, "Host", "ServerHost", "Hostname", "ProfileName", "Name"),
             Country = Get(r, "Country", "IpCountry"),
-            Status = Get(r, "Status", "Verdict", "Result"),
-            DownloadMbps = GetDouble(r, "DownloadMbps"),
+            Status = status,
+            DownloadMbps = downloadMbps,
             VPNLatencyMs = GetDouble(r, "VPNLatencyMs", "MeasuredLatencyMs", "LatencyMs"),
+            SelectionScore = GetDouble(r, "SelectionScore"),
             VPNPublicIP = Get(r, "ExitIp", "VPNPublicIP", "PublicIP"),
             PurityScore = GetDouble(r, "PurityScore"),
             PurityGrade = Get(r, "PurityGrade"),

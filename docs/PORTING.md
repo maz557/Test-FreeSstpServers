@@ -1,6 +1,6 @@
 # Porting Guide
 
-> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.8.0` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks. Appendix E of the specification defines the optional v16.8.0 exit-IP quality, leak-check, ranking, CSV, and GUI additions.
+> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.9.0` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks. Appendix E of the specification defines the optional v16.8.0 exit-IP quality, leak-check, ranking, CSV, and GUI additions; Appendix F defines the v16.9.0 two-phase GUI selection and `-InstallSelectionCsv` mode.
 
 > **AI-assisted porting.** If you want an AI coding assistant to generate the port, use [PORTING-PROMPT.md](PORTING-PROMPT.md). It contains a copy-paste brief, phase prompts, and a definition-of-done checklist.
 

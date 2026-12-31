@@ -1,4 +1,4 @@
-# Pester tests for the optional exit-IP quality feature (v16.8.0).
+# Pester tests for v16.9.0 helpers (quality, leaks, ranking, selection install).
 #
 # The main script is never dot-sourced and its entry point never runs here:
 # only the pure helper functions are extracted from its AST and defined in
@@ -29,6 +29,9 @@ BeforeAll {
         'Initialize-IpQualityFields'
         'Get-DnsLeakStatus'
         'Add-SelectionScores'
+        'Test-SstpHostName'
+        'Format-SstpServerAddress'
+        'Read-SstpSelectionCsv'
     )
     $definitions = $ast.FindAll({
         param($node)
@@ -188,15 +191,15 @@ Describe 'IP quality helper extraction' {
         }
     }
 
-    It 'defines exactly 49 script parameters' {
-        $script:ScriptAst.ParamBlock.Parameters.Count | Should -Be 49
+    It 'defines exactly 50 script parameters' {
+        $script:ScriptAst.ParamBlock.Parameters.Count | Should -Be 50
     }
 
     It 'exposes the opt-in command-line parameters' {
         foreach ($name in @(
             'IpQualityCheck', 'IpQualityProvider', 'IpQualityTopN',
             'MinPurityScore', 'LeakCheck', 'IpQualityCacheHours',
-            'PromptIpQuality')) {
+            'PromptIpQuality', 'InstallSelectionCsv')) {
             $script:ScriptText | Should -Match "\`$$name\b"
         }
     }
@@ -564,4 +567,60 @@ Describe 'Non-interactive hidden GUI runs' {
         $script:ScriptText | Should -Match 'Deletion confirmations are never'
     }
 }
+Describe 'Read-SstpSelectionCsv' {
+    BeforeEach {
+        $script:SelectionTestDir = Join-Path ([System.IO.Path]::GetTempPath()) ("sstp-selection-test-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:SelectionTestDir -Force | Out-Null
+    }
+    AfterEach {
+        if (Test-Path -LiteralPath $script:SelectionTestDir) {
+            Remove-Item -LiteralPath $script:SelectionTestDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 
+    It 'normalizes a confirmed row with a download measurement' {
+        $path = Join-Path $script:SelectionTestDir 'selection.csv'
+        @'
+Host,Port,Country,Status,DownloadMbps,VPNLatencyMs,SelectionScore,PurityScore
+ams-01.example.net,8443,NL,WORKING_TUNNEL_AND_INTERNET,48.6,32,78.4,80
+'@ | Set-Content -LiteralPath $path -Encoding utf8
+        $rows = @(Read-SstpSelectionCsv -Path $path)
+        $rows.Count | Should -Be 1
+        $rows[0].Host | Should -Be 'ams-01.example.net'
+        $rows[0].Port | Should -Be 8443
+        $rows[0].Server | Should -Be 'ams-01.example.net:8443'
+        [double]$rows[0].DownloadMbps | Should -Be 48.6
+        [double]$rows[0].PurityScore | Should -Be 80
+    }
+
+    It 'rejects a row that is not confirmed' {
+        $path = Join-Path $script:SelectionTestDir 'failed.csv'
+        @'
+Host,Port,Country,Status,DownloadMbps,PurityScore
+bad.example.net,443,DE,CONNECTED_NO_DOWNLOAD,,80
+'@ | Set-Content -LiteralPath $path -Encoding utf8
+        { Read-SstpSelectionCsv -Path $path } | Should -Throw '*not installable*'
+    }
+
+    It 'rejects a confirmed row without a usable download value' {
+        $path = Join-Path $script:SelectionTestDir 'nodownload.csv'
+        @'
+Host,Port,Country,Status,DownloadMbps,PurityScore
+bad.example.net,443,DE,WORKING_TUNNEL_AND_INTERNET,0,80
+'@ | Set-Content -LiteralPath $path -Encoding utf8
+        { Read-SstpSelectionCsv -Path $path } | Should -Throw '*no usable download*'
+    }
+
+    It 'enforces MinPurityScore and deduplicates host:port rows' {
+        $path = Join-Path $script:SelectionTestDir 'dupes.csv'
+        @'
+Host,Port,Country,Status,DownloadMbps,PurityScore
+ams-01.example.net,443,NL,WORKING_TUNNEL_AND_INTERNET,48.6,80
+AMS-01.EXAMPLE.NET,443,NL,WORKING_TUNNEL_AND_INTERNET,47.0,79
+low.example.net,443,DE,WORKING_TUNNEL_AND_INTERNET,20.0,45
+'@ | Set-Content -LiteralPath $path -Encoding utf8
+        $rows = @(Read-SstpSelectionCsv -Path $path)
+        $rows.Count | Should -Be 2
+        { Read-SstpSelectionCsv -Path $path -MinPurityScore 50 } | Should -Throw '*MinPurityScore*'
+    }
+}

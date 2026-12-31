@@ -1,12 +1,13 @@
 # Testing and Acceptance Guide
 
-> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.8.0` and any port behave correctly. The checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.9.0` and any port behave correctly. The checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
 
-## Automated checks (v16.8.0)
+## Automated checks (v16.9.0)
 
 The repository ships Pester tests in `tests/IpQuality.Tests.ps1` that extract
-the pure quality/leak helper functions from the main script AST and run them
-against inline fixtures without any network call. The GitHub Actions workflow
+the pure quality/leak/selection helper functions from the main script AST and
+run them against inline fixtures without any network call (45 tests,
+including selection CSV validation). The GitHub Actions workflow
 `.github/workflows/ci.yml` runs on `windows-latest`:
 
 ```powershell

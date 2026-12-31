@@ -67,7 +67,7 @@
                         <ComboBoxItem Content="BalancedClean" Tag="BalancedClean" />
                     </ComboBox>
 
-                    <TextBlock Tag="SaveCount" Text="Save best N profiles (0-20)" />
+                    <TextBlock Tag="SaveCount" Text="Auto-select top N eligible (0-20)" />
                     <TextBox x:Name="SaveCountBox" />
 
                     <CheckBox x:Name="IpQualityCheckBox" Tag="IpQuality"
@@ -131,26 +131,68 @@
                     <RowDefinition Height="2*" />
                 </Grid.RowDefinitions>
 
-                <DataGrid x:Name="ResultsGrid" Grid.Row="0" FontSize="11"
-                          AutoGenerateColumns="False" IsReadOnly="False"
-                          CanUserSortColumns="True" SelectionMode="Single"
-                          SelectionChanged="ResultsGrid_SelectionChanged">
-                    <DataGrid.Columns>
-                        <DataGridCheckBoxColumn Header="✓" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="24" />
-                        <DataGridTextColumn Header="Host" Binding="{Binding Host}" Width="118" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Country" Binding="{Binding Country}" Width="52" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="205" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Download Mbps" Binding="{Binding DownloadMbps, StringFormat={}{0:0.0}}" Width="92" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Latency ms" Binding="{Binding VPNLatencyMs, StringFormat={}{0:0}}" Width="66" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Exit IP" Binding="{Binding VPNPublicIP}" Width="92" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Purity" Binding="{Binding PurityScore, StringFormat={}{0:0}}" Width="44" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Grade" Binding="{Binding PurityGrade}" Width="40" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Network" Binding="{Binding IpNetworkType}" Width="72" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Flags" Binding="{Binding Flags}" Width="118" IsReadOnly="True" />
-                        <DataGridTextColumn Header="IPv6 leak" Binding="{Binding Ipv6LeakStatus}" Width="102" IsReadOnly="True" />
-                        <DataGridTextColumn Header="DNS leak" Binding="{Binding DnsLeakStatus}" Width="162" IsReadOnly="True" />
-                    </DataGrid.Columns>
-                </DataGrid>
+                <DockPanel Grid.Row="0">
+                    <Border DockPanel.Dock="Top" Background="#F3F3F3" BorderBrush="#D0D0D0"
+                            BorderThickness="1" Padding="6,4" Margin="0,0,0,4">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox x:Name="OnlyInstallableCheckBox" Content="Only installable"
+                                      IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"
+                                      ToolTip="Show only confirmed servers with a usable download measurement."
+                                      Checked="OnlyInstallableCheckBox_Changed"
+                                      Unchecked="OnlyInstallableCheckBox_Changed" />
+                            <TextBlock x:Name="SelectionSummaryText" Text="0 selected"
+                                       VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Button x:Name="SelectTopNButton" Content="Select top N"
+                                    Padding="8,2" Margin="0,0,6,0" Click="SelectTopNButton_Click"
+                                    ToolTip="Tick the top N eligible rows using the current rank mode and Save N." />
+                            <Button x:Name="ClearSelectionButton" Content="Clear selection"
+                                    Padding="8,2" Margin="0,0,12,0" Click="ClearSelectionButton_Click" />
+                            <Button x:Name="InstallSelectedButton" Content="Install selected"
+                                    Padding="10,2" FontWeight="SemiBold" IsEnabled="False"
+                                    Click="InstallSelectedButton_Click" />
+                        </WrapPanel>
+                    </Border>
+                    <DataGrid x:Name="ResultsGrid" FontSize="11"
+                              AutoGenerateColumns="False" IsReadOnly="False"
+                              CanUserSortColumns="True" SelectionMode="Single"
+                              SelectionChanged="ResultsGrid_SelectionChanged">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="ToolTip" Value="{Binding EligibilityReason}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsInstallable}" Value="False">
+                                        <Setter Property="Foreground" Value="Gray" />
+                                        <Setter Property="Opacity" Value="0.65" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Pick" Width="34">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding IsInstallable}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  ToolTip="{Binding EligibilityReason}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Host" Binding="{Binding Host}" Width="118" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Country" Binding="{Binding Country}" Width="52" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="195" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Download Mbps" Binding="{Binding DownloadMbps, StringFormat={}{0:0.0}}" Width="92" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Latency ms" Binding="{Binding VPNLatencyMs, StringFormat={}{0:0}}" Width="66" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Exit IP" Binding="{Binding VPNPublicIP}" Width="92" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Purity" Binding="{Binding PurityScore, StringFormat={}{0:0}}" Width="44" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Grade" Binding="{Binding PurityGrade}" Width="40" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Network" Binding="{Binding IpNetworkType}" Width="72" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Flags" Binding="{Binding Flags}" Width="112" IsReadOnly="True" />
+                            <DataGridTextColumn Header="IPv6 leak" Binding="{Binding Ipv6LeakStatus}" Width="100" IsReadOnly="True" />
+                            <DataGridTextColumn Header="DNS leak" Binding="{Binding DnsLeakStatus}" Width="162" IsReadOnly="True" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
 
                 <Grid Grid.Row="2">
                     <Grid.ColumnDefinitions>

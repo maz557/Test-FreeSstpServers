@@ -1,23 +1,28 @@
-# Test-FreeSstpServers v16.8.0
+# Test-FreeSstpServers v16.9.0
 
 > **Authorship.** I designed and tested this program; AI wrote the code under my direction. The behavior contract is documented in [the specification](docs/SPECIFICATION.md), and the [porting guide](docs/PORTING.md) plus the [AI porting prompt](docs/PORTING-PROMPT.md) explain how to reimplement it in other programming languages.
 
 A safety-first PowerShell tool for Windows that discovers free SSTP VPN servers, proves that they actually carry traffic, measures real tunnel latency and download speed, and installs the best working endpoints as Windows VPN profiles. It can also audit and clean up existing SSTP profiles without guessing.
 
-Version 16.8.0 is a combined release. It adds an optional exit-IP quality
-(purity) evaluation, optional IPv6/DNS leak checks, and an optional WPF
-graphical interface over the same engine. The IP-quality check is
-off by default: nothing is sent to a reputation provider unless you enable
-`-IpQualityCheck` (or answer yes to the launcher prompt), and only the VPN
-exit IP — never your real baseline IP — is sent. The v16.5.1 baseline
-diagnosis and route repair, the save-count prompt, and the download-sorted
-order are unchanged unless you opt into the new `Clean` / `BalancedClean`
-ranking modes.
+Version 16.9.0 builds on the combined v16.8.0 release (optional exit-IP
+quality evaluation, optional IPv6/DNS leak checks, and an optional WPF
+graphical interface over the same engine) and adds a two-phase GUI selection
+flow: **Test new servers** now tests without installing anything, the table
+shows only installable rows by default, and you choose servers with
+checkboxes or **Select top N** before clicking **Install selected**. The new
+opt-in `-InstallSelectionCsv` mode validates the chosen rows and adds only
+those profiles. The IP-quality check remains off by default: nothing is sent
+to a reputation provider unless you enable `-IpQualityCheck` (or answer yes
+to the launcher prompt), and only the VPN exit IP — never your real baseline
+IP — is sent. CLI ranking, the save-count prompt, and existing-profile
+deletion safety rules are unchanged.
 
 ![Test-FreeSstpServers WPF GUI showing sample results](docs/images/gui-main.png)
 
 *The optional WPF GUI, shown with synthetic sample results loaded from a CSV.
-The GUI runs the same PowerShell engine; it never answers deletion prompts.*
+Only eligible rows are shown by default; check rows manually or click
+**Select top N**, then **Install selected**. The GUI runs the same PowerShell
+engine; it never answers deletion prompts.*
 
 ---
 
@@ -54,7 +59,7 @@ The GUI runs the same PowerShell engine; it never answers deletion prompts.*
 - Ranks results with normalized speed and latency scores (`Speed`, `Balanced`, or `Latency`), plus optional purity-aware modes (`Clean`, `BalancedClean`).
 - Optionally evaluates the exit-IP quality (purity) of confirmed servers before you choose which to keep: country, ASN, organization, network type, proxy/VPN/Tor/hosting flags, and a 0–100 purity score with grade and evidence. The `Basic` provider needs no key; the `IPQS` provider uses your own IPQualityScore API key from the `SSTP_IPQS_API_KEY` environment variable. Results are cached locally (`-IpQualityCacheHours`, default 24). A high purity score does **not** make a free VPN operator trustworthy.
 - Optionally checks for IPv6 and DNS leaks while each tunnel is connected (`-LeakCheck`). WebRTC leaks happen inside the browser and cannot be measured reliably from PowerShell.
-- Ships an optional WPF graphical interface (see `gui/`) over the same engine and safety rules; the command line and launchers keep working unchanged.
+- Ships an optional WPF graphical interface (see `gui/`) over the same engine and safety rules; the command line and launchers keep working unchanged. The GUI tests new servers in phase one (`-AddBestVpnCount 0`), filters to installable rows by default, lets you select rows manually or auto-select the top N with the current rank mode, and installs only your selection in phase two through the validated `-InstallSelectionCsv` mode.
 - Shows the confirmed servers sorted by measured download speed, fastest first (or by `SelectionScore` in `Clean` / `BalancedClean` modes), then adds the top N to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook. The normal launchers ask for N after the results (Enter = 3, valid 0-20, 0 adds nothing).
 - Inventories existing per-user and AllUser VPN profiles, including duplicate-name and split-tunneling detection.
 - Tests existing SSTP profiles with the same route, latency, and speed measurements, then produces an `ACCEPT` / `REJECT` / `INCONCLUSIVE` verdict.
@@ -80,7 +85,7 @@ The GUI runs the same PowerShell engine; it never answers deletion prompts.*
 
 ### Ready-to-run GUI package
 
-Download `Test-FreeSstpServers-v16.8.0-win-x64.zip` from the
+Download `Test-FreeSstpServers-v16.9.0-win-x64.zip` from the
 [latest GitHub Release](https://github.com/maz557/Test-FreeSstpServers/releases/latest),
 extract it, and run `TestFreeSstpServers.Gui.exe` (the release also
 publishes a `.sha256` checksum file next to the ZIP). The package is
@@ -127,7 +132,7 @@ The repository also includes double-click launchers that request elevation autom
 
 | Launcher | What it does |
 |---|---|
-| `Run-Normal.cmd` | Clipboard list first (plain host lists supported); if it is unusable, tries the primary, VPN Gate, and final fallback sources in order; `Non443`, 30 servers; after the results, offers the optional exit-IP quality check (`-PromptIpQuality`), then asks for the top count (Enter = 3, valid 0-20) |
+| `Run-Normal.cmd` | Clipboard list first (plain host lists supported); if it is unusable, tries the primary, VPN Gate, and final fallback sources in order; `Non443`, 30 servers; after the results, offers the optional exit-IP quality check (`-PromptIpQuality`), then asks for the top count (Enter = 3, valid 0-20) and installs those profiles directly (CLI flow) |
 | `Run-ListExisting.cmd` | Inventory only; no dial, no change |
 | `Run-ReportOnly.cmd` | Existing-profile test with `-ReportOnly` |
 | `Run-ApplyRemovals.cmd` | Existing-profile test with speed-ranked `ALL` / `TOP N` retention (default `TOP 3`) and controlled removal after `YES` |
@@ -149,6 +154,7 @@ The normal launcher also uses a fixed source fallback order. A valid clipboard l
 | Prune dry-run | `-PruneFirst -ReportOnly` | Existing-profile phase without deletion, then normal run | Two CSVs |
 | List only | `-ListOnly` | Fetch, filter, sort, save snapshot, exit | `sstp_server_list_<ts>.csv` |
 | Snapshot test | `-ServerListCsv <path>` | Test a saved snapshot; no web fetch | Results CSV |
+| Selection install | `-InstallSelectionCsv <path>` | Validate selected confirmed rows from a results CSV and add only those profiles; no test is run | Console |
 | Clipboard | `-UseClipboard` | Clipboard (HTML, VPN Gate text, or plain host list); primary/extra/final only if the clipboard is unusable | Results CSV |
 | Extra only | `-ExtraSourceOnly` | VPN Gate source only | Results CSV |
 | Final only | `-FinalFallbackOnly` | Plain host list only | Results CSV |
@@ -217,7 +223,8 @@ All files are written next to the script unless `-OutputCsv` is supplied. Timest
 
 The exact column names and order are part of the compatibility contract. In
 v16.8.0 the 18 exit-IP quality and leak columns (`ExitIp` through `DnsLeakStatus`) are appended after the previous columns, so existing
-column positions do not move. See [docs/SPECIFICATION.md](docs/SPECIFICATION.md#9-ranking-profile-creation-and-csv-schemas).
+column positions do not move. Selection CSVs use the same 61-column new-server
+schema (a filtered copy of a results CSV). See [docs/SPECIFICATION.md](docs/SPECIFICATION.md#9-ranking-profile-creation-and-csv-schemas).
 
 New Windows profiles are named `<country> - <server host>`; non-443 endpoints keep the `-p<port>` suffix. If the source provides no country, the prefix is `Unknown`.
 
@@ -256,6 +263,10 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 # IPQS provider with your own key, plus IPv6/DNS leak checks.
 $env:SSTP_IPQS_API_KEY = '<your key>'
 .\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -IpQualityProvider IPQS -LeakCheck
+
+# Two-phase install: test first, then install only the selected confirmed rows.
+.\Test-FreeSstpServers.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount 0
+.\Test-FreeSstpServers.ps1 -InstallSelectionCsv .\my-selection.csv
 ```
 
 > The default final fallback list publishes only port-443 endpoints. If `-PortMode Non443` would discard all of them, the script asks for confirmation before continuing with port 443 for that last-resort run.
@@ -268,6 +279,7 @@ $env:SSTP_IPQS_API_KEY = '<your key>'
 | `-ExtraSourceUrl` | VPN Gate mirror | One or more supplementary sources |
 | `-UseClipboard` | off | Read the list from the clipboard; supports HTML tables, VPN Gate text, and plain `host[:port]` lists. A usable list is authoritative; otherwise the primary, supplementary, and final sources are tried in order, stopping at the first success. |
 | `-ServerListCsv` | empty | Reuse a saved snapshot; no web fetch |
+| `-InstallSelectionCsv` | empty | Standalone install mode: add only the selected confirmed rows from a selection CSV (each must have Status `WORKING_TUNNEL_AND_INTERNET` and a usable DownloadMbps; `-MinPurityScore` is enforced when set). Invalid rows abort the whole batch before any profile is added. |
 | `-PortMode` / `-PortFilter` | `All` | `All`, `443`, or `Non443` |
 | `-MaxServers` | `0` (all) | Test only the first N candidates after sorting |
 | `-PriorityServer` | empty | Move one `host[:port]` to the front |
@@ -291,7 +303,7 @@ $env:SSTP_IPQS_API_KEY = '<your key>'
 | `-ExistingRemovalMode` | `Balanced` | `Balanced` or `Conservative` |
 | `-Help` | off | Show help and exit |
 
-All 49 parameters, their ranges, defaults, and validation rules are documented in [docs/SPECIFICATION.md](docs/SPECIFICATION.md#5-command-line-interface).
+All 50 parameters, their ranges, defaults, and validation rules are documented in [docs/SPECIFICATION.md](docs/SPECIFICATION.md#5-command-line-interface).
 
 ## Limitations and privacy
 

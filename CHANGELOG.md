@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.9.0] - 2026-12-31
+
+Two-phase selection and validated selected-server installation. The CLI
+default behavior and the 42-parameter baseline are preserved.
+
+### Added
+
+- New standalone opt-in mode `-InstallSelectionCsv <path>`: installs only
+  the rows in a selection CSV without fetching or testing any server. Before
+  adding any profile, every row is validated: `Host`, `Port`, `Status` and
+  `DownloadMbps` must be present, Status must be
+  `WORKING_TUNNEL_AND_INTERNET`, DownloadMbps must be a usable positive
+  number, and `-MinPurityScore` is enforced when above 0. Any invalid row
+  aborts the whole batch; duplicate host:port rows are merged and existing
+  Windows profiles are skipped. Profile naming, credentials and verification
+  match the normal install path.
+- GUI two-phase selection flow: **Test new servers** now tests only
+  (`-AddBestVpnCount 0`). The results bar adds **Only installable** (checked
+  by default), **Select top N**, **Clear selection**, **Install selected**,
+  and a selection counter. Only rows with confirmed status and a usable
+  download are eligible; ineligible rows are dimmed, disabled, filtered out
+  by default, and explain why in the tooltip/details. `Select top N` follows
+  the current rank mode and Auto-select N, matching the CLI order
+  (download descending; `SelectionScore` descending in `Clean` /
+  `BalancedClean`). Rows can also be ticked manually.
+- Four new Pester tests for selection CSV validation (confirmed row
+  normalization, non-confirmed rejection, missing download rejection,
+  MinPurityScore and duplicate handling), for 45 tests total.
+
+### Changed
+
+- The GUI label "Save best N profiles" is now **Auto-select top N eligible**;
+  it drives the Select top N button instead of installing during the test.
+- The reference script now has 50 parameters (49 in v16.8.0); `-Help` reports
+  version v16.9.0.
+- The portable package is now `Test-FreeSstpServers-v16.9.0-win-x64.zip`.
+
 ## [16.8.0] - 2026-12-31
 
 Combined release: exit-IP quality evaluation, leak checks, and an optional

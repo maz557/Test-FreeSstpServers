@@ -1,29 +1,36 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using Microsoft.Win32;
 
 namespace TestFreeSstpServers.Gui;
 
 public partial class MainWindow : Window
 {
-    private enum GuiAction { TestNew, VerifyExisting, ReportOnly, ListExisting }
+    private enum GuiAction { TestNew, VerifyExisting, ReportOnly, ListExisting, InstallSelected }
 
     private readonly GuiSettings _settings;
     private readonly ObservableCollection<ResultRow> _results = new();
+    private ICollectionView? _resultsView;
     private Process? _process;
     private DateTime _runStartedAt;
     private GuiAction _currentAction;
+    private bool _running;
+    private string _pendingSelectionCsv = "";
 
     public MainWindow()
     {
         InitializeComponent();
         _settings = SettingsStore.Load();
-        ResultsGrid.ItemsSource = _results;
+        _resultsView = CollectionViewSource.GetDefaultView(_results);
+        _resultsView.Filter = FilterResultRow;
+        ResultsGrid.ItemsSource = _resultsView;
         LoadSettingsIntoUi();
         Closing += (_, _) => SaveSettingsFromUi();
         Loaded += (_, _) => LoadInitialResults();
@@ -141,6 +148,40 @@ public partial class MainWindow : Window
     private void VerifyButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.VerifyExisting);
     private void ReportOnlyButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.ReportOnly);
     private void ListButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.ListExisting);
+    private void InstallSelectedButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.InstallSelected);
+
+    private void OnlyInstallableCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_resultsView is null) return;
+        _resultsView.Refresh();
+        UpdateSelectionUi();
+    }
+
+    private void SelectTopNButton_Click(object sender, RoutedEventArgs e)
+    {
+        SaveSettingsFromUi();
+        ApplyEligibility();
+        _resultsView?.Refresh();
+        foreach (var row in _results) row.IsSelected = false;
+        var eligible = GetEligibleRows();
+        var count = Math.Clamp(_settings.SaveCount, 0, 20);
+        IEnumerable<ResultRow> ordered = _settings.RankMode is "Clean" or "BalancedClean"
+            ? eligible.OrderByDescending(r => r.SelectionScore ?? -1.0)
+                      .ThenByDescending(r => r.DownloadMbps ?? double.MinValue)
+            : eligible.OrderByDescending(r => r.DownloadMbps ?? double.MinValue)
+                      .ThenByDescending(r => r.SelectionScore ?? -1.0);
+        foreach (var row in ordered.Take(count)) row.IsSelected = true;
+        AppendLog(count == 0
+            ? "Auto-select top 0: nothing selected."
+            : $"Selected the top {Math.Min(count, eligible.Count)} of {eligible.Count} eligible row(s) using {_settings.RankMode} ranking.");
+        UpdateSelectionUi();
+    }
+
+    private void ClearSelectionButton_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var row in _results) row.IsSelected = false;
+        UpdateSelectionUi();
+    }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
@@ -173,10 +214,18 @@ public partial class MainWindow : Window
                     "-PortMode", _settings.PortMode,
                     "-MaxServers", _settings.MaxServers.ToString(),
                     "-RankMode", _settings.RankMode,
-                    "-AddBestVpnCount", _settings.SaveCount.ToString(),
+                    // Two-phase flow: testing never installs profiles.
+                    "-AddBestVpnCount", "0",
                     "-SpeedSamples", _settings.SpeedSamples.ToString(),
                     "-ConnectTimeoutSec", _settings.ConnectTimeoutSec.ToString(),
                 });
+                break;
+            case GuiAction.InstallSelected:
+                args.AddRange(new[] { "-InstallSelectionCsv", _pendingSelectionCsv });
+                if (_settings.IpQualityCheck && _settings.MinPurityScore > 0)
+                {
+                    args.AddRange(new[] { "-MinPurityScore", _settings.MinPurityScore.ToString() });
+                }
                 break;
             case GuiAction.VerifyExisting:
                 args.AddRange(new[] { "-VerifyExisting", "-KeepBestExisting" });
@@ -189,7 +238,7 @@ public partial class MainWindow : Window
                 break;
         }
 
-        if (action != GuiAction.ListExisting)
+        if (action != GuiAction.ListExisting && action != GuiAction.InstallSelected)
         {
             if (_settings.IpQualityCheck)
             {
@@ -215,6 +264,21 @@ public partial class MainWindow : Window
         }
         SaveSettingsFromUi();
 
+        List<ResultRow>? selectedRows = null;
+        if (action == GuiAction.InstallSelected)
+        {
+            ApplyEligibility();
+            _resultsView?.Refresh();
+            selectedRows = _results.Where(r => r.IsInstallable && r.IsSelected).ToList();
+            if (selectedRows.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Select at least one eligible row first (confirmed server with a download measurement).",
+                    "Test-FreeSstpServers", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+        }
+
         var script = ScriptPathBox.Text.Trim();
         if (!File.Exists(script))
         {
@@ -233,6 +297,21 @@ public partial class MainWindow : Window
         // an additional explicit gate before that console opens.
         if (action == GuiAction.VerifyExisting && !ConfirmRemovalWorkflow())
             return;
+
+        if (action == GuiAction.InstallSelected && selectedRows != null)
+        {
+            try
+            {
+                _pendingSelectionCsv = WriteSelectionCsv(selectedRows);
+                AppendLog($"Selected {selectedRows.Count} eligible row(s) for installation.");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Test-FreeSstpServers",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+        }
 
         _currentAction = action;
         _runStartedAt = DateTime.Now;
@@ -261,7 +340,8 @@ public partial class MainWindow : Window
         foreach (var a in args) psi.ArgumentList.Add(a);
         foreach (var a in SplitArguments(extra)) psi.ArgumentList.Add(a);
 
-        if (_settings.IpQualityCheck && _settings.IpQualityProvider == "IPQS")
+        if (action != GuiAction.InstallSelected &&
+            _settings.IpQualityCheck && _settings.IpQualityProvider == "IPQS")
         {
             var key = ApiKeyBox.Password.Trim();
             if (key.Length == 0)
@@ -329,7 +409,14 @@ public partial class MainWindow : Window
                 await Task.WhenAll(stdoutDone.Task, stderrDone.Task);
             }
             AppendLog($"Process exited with code {_process.ExitCode}.");
-            LoadNewestResults(action);
+            if (action == GuiAction.InstallSelected)
+            {
+                StatusText.Text = "Install finished - see log";
+            }
+            else
+            {
+                LoadNewestResults(action);
+            }
         }
         catch (Exception ex)
         {
@@ -341,6 +428,12 @@ public partial class MainWindow : Window
         {
             _process?.Dispose();
             _process = null;
+            if (_pendingSelectionCsv.Length > 0)
+            {
+                try { if (File.Exists(_pendingSelectionCsv)) File.Delete(_pendingSelectionCsv); }
+                catch { /* temp cleanup is best effort */ }
+                _pendingSelectionCsv = "";
+            }
             SetRunning(false);
         }
     }
@@ -476,10 +569,24 @@ public partial class MainWindow : Window
         {
             var rows = CsvParser.Parse(file.FullName).Select(CsvParser.ToResultRow).ToList();
             _results.Clear();
-            foreach (var row in rows) _results.Add(row);
+            foreach (var row in rows)
+            {
+                row.PropertyChanged += ResultRow_PropertyChanged;
+                _results.Add(row);
+            }
+            ApplyEligibility();
+            var eligibleCount = GetEligibleRows().Count;
+            if (rows.Count > 0 && eligibleCount == 0 && OnlyInstallableCheckBox.IsChecked == true)
+            {
+                // Existing-profile exports and all-failed runs contain no
+                // installable row: show the rows instead of an empty table.
+                OnlyInstallableCheckBox.IsChecked = false;
+            }
+            _resultsView?.Refresh();
             if (_results.Count > 0) ResultsGrid.SelectedIndex = 0;
-            AppendLog($"Loaded {rows.Count} rows from {file.Name}.");
-            StatusText.Text = $"{rows.Count} rows - {file.Name}";
+            UpdateSelectionUi();
+            AppendLog($"Loaded {rows.Count} rows from {file.Name} ({eligibleCount} installable).");
+            StatusText.Text = $"{rows.Count} rows ({eligibleCount} installable) - {file.Name}";
         }
         catch (Exception ex)
         {
@@ -487,17 +594,102 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ResultRow_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ResultRow.IsSelected)) UpdateSelectionUi();
+    }
+
+    private bool FilterResultRow(object obj) =>
+        obj is ResultRow row && (OnlyInstallableCheckBox.IsChecked != true || row.IsInstallable);
+
+    private List<ResultRow> GetEligibleRows() => _results.Where(r => r.IsInstallable).ToList();
+
+    private void ApplyEligibility()
+    {
+        foreach (var row in _results)
+        {
+            string reason;
+            if (!row.IsNewServerResult)
+            {
+                reason = "Not a new-server results row.";
+            }
+            else if (!string.Equals(row.Status, "WORKING_TUNNEL_AND_INTERNET", StringComparison.Ordinal))
+            {
+                reason = "Not confirmed for installation: " + (row.Status.Length > 0 ? row.Status : "no status");
+            }
+            else if (!(row.DownloadMbps > 0))
+            {
+                reason = "No usable download measurement.";
+            }
+            else if (_settings.IpQualityCheck && _settings.MinPurityScore > 0 &&
+                     (row.PurityScore is null || row.PurityScore < _settings.MinPurityScore))
+            {
+                reason = $"Purity score is below MinPurityScore {_settings.MinPurityScore}.";
+            }
+            else
+            {
+                reason = "Confirmed with download measurement - eligible to install.";
+            }
+            var eligible = reason.StartsWith("Confirmed", StringComparison.Ordinal);
+            row.IsInstallable = eligible;
+            row.EligibilityReason = reason;
+            if (!eligible) row.IsSelected = false;
+        }
+    }
+
+    private void UpdateSelectionUi()
+    {
+        var eligible = GetEligibleRows();
+        var selected = eligible.Count(r => r.IsSelected);
+        SelectionSummaryText.Text = $"{selected} selected of {eligible.Count} eligible";
+        InstallSelectedButton.IsEnabled = !_running && selected > 0;
+        SelectTopNButton.IsEnabled = !_running && eligible.Count > 0;
+        ClearSelectionButton.IsEnabled = !_running && _results.Any(r => r.IsSelected);
+    }
+
+    private static string CsvEscape(string? value)
+    {
+        value ??= "";
+        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+            return "\"" + value.Replace("\"", "\"\"") + "\"";
+        return value;
+    }
+
+    private static string WriteSelectionCsv(IReadOnlyList<ResultRow> rows)
+    {
+        var columns = rows[0].AllFields.Keys.ToList();
+        foreach (var required in new[] { "Host", "Port", "Status", "DownloadMbps" })
+        {
+            if (!columns.Contains(required))
+                throw new InvalidOperationException("Selected row is missing required column: " + required);
+        }
+        var dir = Path.Combine(Path.GetTempPath(), "TestFreeSstpServers");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, $"selection_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.csv");
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Join(",", columns.Select(CsvEscape)));
+        foreach (var row in rows)
+        {
+            sb.AppendLine(string.Join(",", columns.Select(c =>
+                CsvEscape(row.AllFields.TryGetValue(c, out var v) ? v : ""))));
+        }
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        return path;
+    }
+
     private void ResultsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ResultsGrid.SelectedItem is not ResultRow row) return;
-        DetailBox.Text = string.Join(Environment.NewLine,
-            row.AllFields.Select(kv => $"{kv.Key}: {kv.Value}"));
+        DetailBox.Text = $"Eligibility: {row.EligibilityReason}{Environment.NewLine}" +
+                         string.Join(Environment.NewLine,
+                             row.AllFields.Select(kv => $"{kv.Key}: {kv.Value}"));
     }
 
     // ---------- helpers ----------
 
     private void SetRunning(bool running)
     {
+        _running = running;
         TestNewButton.IsEnabled = !running;
         VerifyButton.IsEnabled = !running;
         ReportOnlyButton.IsEnabled = !running;
@@ -505,6 +697,7 @@ public partial class MainWindow : Window
         CancelButton.IsEnabled = running;
         if (running) StatusText.Text = "Running...";
         else if (StatusText.Text == "Running...") StatusText.Text = "Ready";
+        UpdateSelectionUi();
     }
 
     private void AppendLog(string line)

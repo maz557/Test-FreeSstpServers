@@ -11,6 +11,8 @@ namespace TestFreeSstpServers.Gui;
 public sealed class ResultRow : INotifyPropertyChanged
 {
     private bool _isSelected;
+    private bool _isInstallable;
+    private string _eligibilityReason = "";
 
     public bool IsSelected
     {
@@ -18,11 +20,28 @@ public sealed class ResultRow : INotifyPropertyChanged
         set { if (_isSelected != value) { _isSelected = value; OnPropertyChanged(); } }
     }
 
+    /// <summary>True only for a confirmed new-server result with a download sample.</summary>
+    public bool IsInstallable
+    {
+        get => _isInstallable;
+        set { if (_isInstallable != value) { _isInstallable = value; OnPropertyChanged(); } }
+    }
+
+    public string EligibilityReason
+    {
+        get => _eligibilityReason;
+        set { if (_eligibilityReason != value) { _eligibilityReason = value; OnPropertyChanged(); } }
+    }
+
+    /// <summary>True when the row came from a new-server results CSV (not an existing-profile export).</summary>
+    public bool IsNewServerResult { get; init; }
+
     public string Host { get; init; } = "";
     public string Country { get; init; } = "";
     public string Status { get; init; } = "";
     public double? DownloadMbps { get; init; }
     public double? VPNLatencyMs { get; init; }
+    public double? SelectionScore { get; init; }
     public string VPNPublicIP { get; init; } = "";
     public double? PurityScore { get; init; }
     public string PurityGrade { get; init; } = "";
