@@ -6,9 +6,11 @@ logic: it collects settings, launches the script with PowerShell 7, streams
 its output into a log pane, and loads the newest results CSV into a sortable
 table. The command line and the `.cmd` launchers keep working unchanged.
 
-> **Status:** written but **not compiled or run** in the environment where it
-> was authored (no Windows/.NET build was performed there). Build it on
-> Windows and treat the first run as a smoke test.
+> **Status:** verified to build with the .NET 8 SDK (Release, 0 warnings,
+> 0 errors) and smoke-tested (launched, responsive window, clean exit with
+> code 0). CI builds the GUI on Windows; it does not run interactive GUI
+> workflows. Full end-to-end VPN actions still need manual testing on a
+> Windows VM as described in `docs/TESTING.md`.
 
 ## Requirements
 

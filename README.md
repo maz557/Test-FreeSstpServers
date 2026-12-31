@@ -289,7 +289,7 @@ All 49 parameters, their ranges, defaults, and validation rules are documented i
 ├── Test-FreeSstpServers_v16_1.ps1   Reference implementation
 ├── gui/                             Optional WPF graphical interface
 ├── tests/                           Pester tests (pure helpers, mocked providers)
-├── .github/workflows/ci.yml         PSScriptAnalyzer + Pester on Windows
+├── .github/workflows/ci.yml         PSScriptAnalyzer + Pester + GUI build on Windows
 ├── Run-Normal.cmd                   Elevated normal-run launcher
 ├── Run-ListExisting.cmd             Elevated inventory launcher
 ├── Run-ReportOnly.cmd               Elevated report-only launcher

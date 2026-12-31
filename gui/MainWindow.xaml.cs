@@ -275,8 +275,8 @@ public partial class MainWindow : Window
                 psi.CreateNoWindow = false;
                 psi.RedirectStandardOutput = false;
                 psi.RedirectStandardError = false;
-                psi.StandardOutputEncoding = $null;
-                psi.StandardErrorEncoding = $null;
+                psi.StandardOutputEncoding = null;
+                psi.StandardErrorEncoding = null;
                 AppendLog("Removal-capable workflow runs in a separate console window. " +
                           "Nothing is deleted unless you type YES there.");
             }

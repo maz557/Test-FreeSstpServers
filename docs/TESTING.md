@@ -13,11 +13,14 @@ against inline fixtures without any network call. The GitHub Actions workflow
 Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers_v16_1.ps1 -Severity Error
 Invoke-ScriptAnalyzer -Path ./tests -Recurse -Severity Error
 Invoke-Pester -Path ./tests
+dotnet build ./gui/TestFreeSstpServers.Gui.csproj -c Release
 ```
 
-The WPF GUI in `gui/` is not built or tested by CI; build it with the .NET 8
-SDK and treat the first run as a smoke test. The manual checks below remain
-the acceptance plan for full end-to-end behavior.
+The WPF GUI in `gui/` is compiled by CI on `windows-latest` with the .NET 8
+SDK. The GUI is not launched by CI and its VPN workflows are not automated;
+build it locally with `dotnet build -c Release` in `gui/` and treat the
+first interactive run as a smoke test. The manual checks below remain the
+acceptance plan for full end-to-end behavior.
 
 ---
 
