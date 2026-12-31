@@ -80,6 +80,12 @@ needed.
   with sortable download, latency, exit IP, purity score/grade, network type,
   flags and leak-status columns, row checkboxes, and a detail pane showing
   every CSV field of the selected row.
+- Hidden runs (Test new servers, Report only, List existing) set
+  `SSTP_NON_INTERACTIVE=1` so the script never waits on an invisible
+  `Read-Host`: it uses safe defaults or stops with a clear message in the log
+  (for example, disconnect active VPNs or fix the internet connection before
+  retrying). The removal-capable Verify existing action keeps its visible
+  console for interactive confirmations.
 - English-only UI.
 - Settings persist in `%LOCALAPPDATA%\TestFreeSstpServers\gui-settings.json`.
   The IPQS API key is stored separately, encrypted with Windows DPAPI for the

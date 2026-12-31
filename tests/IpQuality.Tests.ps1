@@ -548,3 +548,20 @@ Describe 'Get-IpQualityCacheKey' {
         [string]$other | Should -Not -Be ([string]$first)
     }
 }
+
+Describe 'Non-interactive hidden GUI runs' {
+    It 'defines the flag in the script and sets it for hidden GUI actions' {
+        $script:ScriptText | Should -Match 'SSTP_NON_INTERACTIVE'
+        $guiText = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'gui\MainWindow.xaml.cs') -Raw
+        $guiText | Should -Match 'SSTP_NON_INTERACTIVE'
+        $guiText | Should -Match 'action != GuiAction\.VerifyExisting'
+    }
+
+    It 'guards hidden-run prompt sites with the non-interactive flag' {
+        $promptGuards = [regex]::Matches($script:ScriptText, [regex]::Escape('if ($script:NonInteractiveMode) {')).Count
+        $promptGuards | Should -BeGreaterOrEqual 10
+        $script:ScriptText | Should -Match 'Interactive source selection is unavailable in the GUI'
+        $script:ScriptText | Should -Match 'Deletion confirmations are never'
+    }
+}
+

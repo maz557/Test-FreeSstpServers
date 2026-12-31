@@ -54,6 +54,19 @@ check is opt-in.
   (self-contained GUI publish plus script, shim, launchers, and docs);
   `artifacts/` is ignored.
 
+### Fixed
+
+- Hidden GUI runs (Test new servers, Report only, List existing) no longer
+  hang on the script's interactive `Read-Host` prompts after the server list
+  is fetched. These actions set `SSTP_NON_INTERACTIVE=1`; the script now
+  continues from the baseline confirmation with safe defaults or stops fast
+  with a clear log message when a person must act (for example, an active VPN
+  connection or an unreadable baseline). The IPQS key, optional quality, and
+  save-count prompts are skipped with their safe defaults, and deletion is
+  never auto-confirmed. This also fixes Report only in the GUI.
+- The GUI now prefers `Test-FreeSstpServers.ps1` when saved settings still
+  point at the legacy `Test-FreeSstpServers_v16_1.ps1` compatibility shim.
+
 ### Compatibility
 
 - 7 new parameters; the script now has 49 parameters (42 before this

@@ -17,7 +17,7 @@
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers.ps1` in this repository |
-| Reference size | 5,558 lines, 281,206 bytes |
+| Reference size | 5,624 lines, 284,590 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
@@ -3154,6 +3154,19 @@ uppercase `YES` in a separate confirmation, and the IP-quality check stays
 opt-in with its privacy explanation visible before it runs. The GUI UI and
 all public documentation are English-only. The command line remains fully
 supported.
+
+Hidden GUI actions (Test new servers, Report only, List existing) set
+`SSTP_NON_INTERACTIVE=1` for the child script. In that mode the script MUST
+NOT call `Read-Host` on an invisible console: baseline confirmations continue
+as if Enter were pressed, the optional quality prompt and save-count prompt
+use their documented defaults, and any situation that needs a person's
+explicit confirmation fails fast with a clear error and a non-zero exit
+(active Windows VPN connections, a still-active non-RAS tunnel, no readable
+baseline, failed server-list retrieval, port-443-only fallback under
+`-PortMode Non443`). A missing IPQS key yields `INCONCLUSIVE`, not a
+prompt. Deletion confirmation is never auto-answered: hidden non-interactive
+runs keep every profile. The visible-console Verify existing workflow and
+ordinary command-line runs keep their interactive prompts unchanged.
 
 ### E.5. Distribution and file names
 

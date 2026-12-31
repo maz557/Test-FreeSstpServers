@@ -41,8 +41,19 @@ public partial class MainWindow : Window
         SaveCountBox.Text = _settings.SaveCount.ToString();
         IpQualityCheckBox.IsChecked = _settings.IpQualityCheck;
         LeakCheckBox.IsChecked = _settings.LeakCheck;
-        ScriptPathBox.Text = _settings.ScriptPath.Length > 0 && File.Exists(_settings.ScriptPath)
-            ? _settings.ScriptPath : DiscoverScript() ?? "";
+        var savedScript = _settings.ScriptPath;
+        if (savedScript.Length > 0 && File.Exists(savedScript) &&
+            string.Equals(Path.GetFileName(savedScript), "Test-FreeSstpServers_v16_1.ps1",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            // Prefer the version-neutral script when old settings still point
+            // at the compatibility shim.
+            var mainScript = Path.Combine(Path.GetDirectoryName(savedScript) ?? "",
+                "Test-FreeSstpServers.ps1");
+            if (File.Exists(mainScript)) savedScript = mainScript;
+        }
+        ScriptPathBox.Text = savedScript.Length > 0 && File.Exists(savedScript)
+            ? savedScript : DiscoverScript() ?? "";
         PwshPathBox.Text = _settings.PwshPath.Length > 0
             ? _settings.PwshPath : DiscoverPwsh() ?? "pwsh.exe";
         IpQualityTopNBox.Text = _settings.IpQualityTopN.ToString();
@@ -263,6 +274,14 @@ public partial class MainWindow : Window
                 // never in the log, never in CSV.
                 psi.Environment["SSTP_IPQS_API_KEY"] = key;
             }
+        }
+
+        if (action != GuiAction.VerifyExisting)
+        {
+            // Hidden runs have no console for Read-Host prompts: let the script
+            // take its documented defaults or fail fast with a clear log line.
+            // The removal-capable VerifyExisting action keeps its visible console.
+            psi.Environment["SSTP_NON_INTERACTIVE"] = "1";
         }
 
         try

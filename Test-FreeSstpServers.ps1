@@ -689,6 +689,12 @@ if ($RankMode -in @('Clean', 'BalancedClean') -and -not ($IpQualityCheck -or $Pr
     throw "-RankMode $RankMode requires -IpQualityCheck or -PromptIpQuality."
 }
 
+# Hidden GUI runs set SSTP_NON_INTERACTIVE=1: prompts that need a person
+# either take their documented default (no quality prompt, default save count)
+# or fail fast with a clear message. Deletion confirmations are never
+# auto-answered. Command-line runs leave the variable unset and stay interactive.
+$script:NonInteractiveMode = ($env:SSTP_NON_INTERACTIVE -eq '1')
+
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -2121,17 +2127,21 @@ function Invoke-IpQualityLookup {
                 $apiKey = [Environment]::GetEnvironmentVariable('SSTP_IPQS_API_KEY')
                 if ([string]::IsNullOrWhiteSpace($apiKey)) {
                     # Prompt once per session; the key stays in memory only.
-                    if (-not $script:IpqsKeyPrompted) {
-                        $script:IpqsKeyPrompted = $true
-                        $secure = Read-Host 'IPQS API key (input hidden; set SSTP_IPQS_API_KEY to avoid this prompt)' -AsSecureString
-                        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-                        try {
-                            $script:IpqsSessionKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
-                        } finally {
-                            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+                    # Hidden non-interactive runs cannot prompt: leave the key
+                    # empty so the lookup fails cleanly as INCONCLUSIVE.
+                    if (-not $script:NonInteractiveMode) {
+                        if (-not $script:IpqsKeyPrompted) {
+                            $script:IpqsKeyPrompted = $true
+                            $secure = Read-Host 'IPQS API key (input hidden; set SSTP_IPQS_API_KEY to avoid this prompt)' -AsSecureString
+                            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+                            try {
+                                $script:IpqsSessionKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+                            } finally {
+                                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+                            }
                         }
+                        $apiKey = [string]$script:IpqsSessionKey
                     }
-                    $apiKey = [string]$script:IpqsSessionKey
                 }
                 if ([string]::IsNullOrWhiteSpace($apiKey)) { throw 'IPQS API key was not provided.' }
                 $uri = "https://ipqualityscore.com/api/json/ip/$([uri]::EscapeDataString($apiKey))/$([uri]::EscapeDataString($Ip))?strictness=1"
@@ -3784,12 +3794,19 @@ function Invoke-ExistingProfileVerification {
     $baselineAvailable = $false
 
     while ($true) {
-        $confirmation = (Read-Host 'After disconnecting all other VPNs, press Enter to verify the baseline and start profile tests (or type Q to quit)').Trim()
+        if ($script:NonInteractiveMode) {
+            $confirmation = ''
+        } else {
+            $confirmation = (Read-Host 'After disconnecting all other VPNs, press Enter to verify the baseline and start profile tests (or type Q to quit)').Trim()
+        }
         if ($confirmation -match '^(?i:q)$') { throw 'Stopped by user before existing-profile verification.' }
 
         $activeConnections = @(Get-ActiveWindowsVpnConnections)
         if ($activeConnections.Count -gt 0) {
             $names = ($activeConnections | ForEach-Object { $_.Name }) -join ', '
+            if ($script:NonInteractiveMode) {
+                throw "Windows still reports these VPN connections as active: $names. Disconnect them and run the test again."
+            }
             Write-Warning "Windows still reports these VPN connections as active: $names. Disconnect them and press Enter again."
             continue
         }
@@ -3822,6 +3839,9 @@ function Invoke-ExistingProfileVerification {
 
         if (-not $baselineIPv4 -and -not $baselineIPv6) {
             Write-Warning 'Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working.'
+            if ($script:NonInteractiveMode) {
+                throw 'Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working, then run the test again.'
+            }
             $manual = (Read-Host 'Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry').Trim()
             if ($manual -ceq 'YES') {
                 Write-Warning 'Manual confirmation cannot replace a measurable baseline IP. TCP/dial tests will continue, but any profile that connects will be kept as INCONCLUSIVE.'
@@ -3841,6 +3861,9 @@ function Invoke-ExistingProfileVerification {
                 Write-Host ("  - {0}" -f $tunnelProblem) -ForegroundColor Yellow
             }
             Write-Host 'Turn it off (SoftEther: disconnect in VPN Client Manager; WARP/sing-box/Amnezia: exit the app or stop its service), then press Enter to re-check.' -ForegroundColor DarkGray
+            if ($script:NonInteractiveMode) {
+                throw 'A non-RAS VPN tunnel is still active, so the baseline IP would be that tunnel. Disconnect it and run the test again.'
+            }
             $tunnelAck = (Read-Host 'Press Enter to re-check, or type YES to continue anyway').Trim()
             if ($tunnelAck -cne 'YES') { continue }
         }
@@ -4080,10 +4103,14 @@ Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Displ
     $doExistingQualityCheck = [bool]$IpQualityCheck
     if (-not $doExistingQualityCheck -and $PromptIpQuality -and $acceptedForQuality.Count -gt 0) {
         Write-Host "`nOptional exit-IP quality check: this sends each working profile's exit IP (not your real IP) to the $IpQualityProvider reputation provider." -ForegroundColor Cyan
-        try {
-            $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the working profiles? [y/N]')).Trim()
-        } catch {
+        if ($script:NonInteractiveMode) {
             $qualityAnswer = ''
+        } else {
+            try {
+                $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the working profiles? [y/N]')).Trim()
+            } catch {
+                $qualityAnswer = ''
+            }
         }
         $doExistingQualityCheck = ($qualityAnswer -ieq 'y' -or $qualityAnswer -ieq 'yes')
     }
@@ -4138,9 +4165,14 @@ Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Displ
                 $defaultTopN = [Math]::Min(3, $retentionPlan.Ranked.Count)
                 $defaultLabel = if ($defaultTopN -ge $retentionPlan.Ranked.Count) { 'ALL' } else { 'TOP 3' }
                 while ($true) {
-                    $selectionText = ([string](Read-Host ("Type ALL to keep every working profile, or TOP N to keep only the N fastest (1-{0}); press Enter for {1}" -f $retentionPlan.Ranked.Count, $defaultLabel))).Trim()
+                    if ($script:NonInteractiveMode) {
+                        $selectionText = ''
+                    } else {
+                        $selectionText = ([string](Read-Host ("Type ALL to keep every working profile, or TOP N to keep only the N fastest (1-{0}); press Enter for {1}" -f $retentionPlan.Ranked.Count, $defaultLabel))).Trim()
+                    }
                     $retentionSelection = Resolve-ExistingProfileRetentionSelection -Selection $selectionText -RankedCount $retentionPlan.Ranked.Count
                     if ($retentionSelection.Valid) { break }
+                    if ($script:NonInteractiveMode) { throw $retentionSelection.Error }
                     Write-Host $retentionSelection.Error -ForegroundColor Yellow
                 }
 
@@ -4196,7 +4228,11 @@ Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Displ
             } else {
                 "Type YES to permanently remove the {0} rejected profile(s) from Windows; press Enter to keep them all" -f $rejected.Count
             }
-            $confirmRemove = ([string](Read-Host $confirmPrompt)).Trim()
+            if ($script:NonInteractiveMode) {
+                $confirmRemove = ''
+            } else {
+                $confirmRemove = ([string](Read-Host $confirmPrompt)).Trim()
+            }
             if ($confirmRemove -ceq 'YES') {
                 $removingLabel = if ($notRetained.Count -gt 0) { 'profile(s)' } else { 'rejected profile(s)' }
                 Write-Host ("Removing {0} {1} ..." -f $removalCandidates.Count, $removingLabel) -ForegroundColor Cyan
@@ -4511,6 +4547,9 @@ while ($servers.Count -eq 0) {
         if ($shortError.Length -gt 260) { $shortError = $shortError.Substring(0, 260) + '...' }
         Write-Host "Reason: $shortError" -ForegroundColor DarkYellow
     }
+    if ($script:NonInteractiveMode) {
+        throw 'The server list could not be retrieved automatically. Interactive source selection is unavailable in the GUI; check the network or the clipboard list and try again.'
+    }
     Write-Host 'Choose the next step:' -ForegroundColor Cyan
     Write-Host '  V = Turn on your usual VPN, then retry retrieving the list.'
     Write-Host '  C = Read text copied from the real browser (recommended).'
@@ -4607,6 +4646,9 @@ if ($finalFallbackUsed -and $PortMode -eq 'Non443' -and $servers.Count -gt 0 -an
     Write-Host ''
     Write-Host ("The final fallback source ({0}) returned {1} server(s), all on port 443." -f $FinalFallbackUrl, $servers.Count) -ForegroundColor Yellow
     Write-Host 'The current -PortMode Non443 filter would discard every one of them.' -ForegroundColor Yellow
+    if ($script:NonInteractiveMode) {
+        throw 'The final fallback source contains only port-443 servers, and -PortMode Non443 excludes them. Choose -PortMode All or 443, or use another source.'
+    }
     $fallbackPortChoice = (Read-Host 'Type Y to continue with these port-443 servers, or Q to quit').Trim().ToUpperInvariant()
     if ($fallbackPortChoice -notin @('Y', 'YES')) {
         throw 'Stopped by user: the final fallback source contains only port-443 servers, and -PortMode Non443 excludes them.'
@@ -4720,12 +4762,19 @@ $baselineIPv4 = ''
 $baselineIPv6 = ''
 $routeTestFamily = 'IPv4'
 while ($true) {
-    $confirmation = (Read-Host 'After disconnecting all other VPNs, press Enter to verify and start tests (or type Q to quit)').Trim()
+    if ($script:NonInteractiveMode) {
+        $confirmation = ''
+    } else {
+        $confirmation = (Read-Host 'After disconnecting all other VPNs, press Enter to verify and start tests (or type Q to quit)').Trim()
+    }
     if ($confirmation -match '^(?i:q)$') { throw "Stopped by user. The downloaded server list is saved at: $snapshotPath" }
 
     $activeConnections = @(Get-ActiveWindowsVpnConnections)
     if ($activeConnections.Count -gt 0) {
         $names = ($activeConnections | ForEach-Object { $_.Name }) -join ', '
+        if ($script:NonInteractiveMode) {
+            throw "Windows still reports these VPN connections as active: $names. Disconnect them and run the test again."
+        }
         Write-Warning "Windows still reports these VPN connections as active: $names. Disconnect them and press Enter again."
         continue
     }
@@ -4775,6 +4824,9 @@ while ($true) {
             Write-Host ("  - {0}" -f $tunnelProblem) -ForegroundColor Yellow
         }
         Write-Host 'Turn it off (SoftEther: disconnect in VPN Client Manager; WARP/sing-box/Amnezia: exit the app or stop its service), then press Enter to re-check.' -ForegroundColor DarkGray
+        if ($script:NonInteractiveMode) {
+            throw 'A non-RAS VPN tunnel is still active, so the baseline IP would be that tunnel. Disconnect it and run the test again.'
+        }
         $tunnelAck = (Read-Host 'Press Enter to re-check, or type YES to continue anyway').Trim()
         if ($tunnelAck -cne 'YES') { continue }
     }
@@ -4792,6 +4844,9 @@ while ($true) {
             Write-Host '  There is no IPv4 default route on this machine at all.' -ForegroundColor Yellow
         }
         Write-Host '  If the VPN adapter is already disconnected, run "ipconfig /renew" in an administrator window to restore the Wi-Fi default gateway.' -ForegroundColor DarkGray
+        if ($script:NonInteractiveMode) {
+            throw 'Could not read a public IPv4 or IPv6 address for the current connection. Ensure the ordinary VPN is off and that the internet is working, then run the test again.'
+        }
         $manual = (Read-Host 'Type YES only if you have manually confirmed all other VPNs are disconnected; otherwise press Enter to retry').Trim()
         if ($manual -ceq 'YES') { break }
         continue
@@ -4803,6 +4858,9 @@ while ($true) {
 
     if ($usedVpnRetry -and $listFetchIp4 -and $baselineIPv4 -and ($baselineIPv4 -eq $listFetchIp4)) {
         Write-Warning "The public IPv4 address ($baselineIPv4) is unchanged from when the list was fetched. The VPN may still be active, or it may use split tunneling."
+        if ($script:NonInteractiveMode) {
+            throw "The public IPv4 address ($baselineIPv4) is unchanged from when the list was fetched. Disconnect the VPN and run the test again."
+        }
         $manual = (Read-Host 'Disconnect/check the VPN again. Type YES to continue anyway only if you are sure; otherwise press Enter to retry').Trim()
         if ($manual -ceq 'YES') { break }
         continue
@@ -5201,8 +5259,12 @@ $confirmedForQuality = @($results | Where-Object { $_.Status -eq 'WORKING_TUNNEL
     Sort-Object -Property @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true } -Stable)
 $doIpQualityCheck = [bool]$IpQualityCheck
 if (-not $doIpQualityCheck -and $PromptIpQuality -and $confirmedForQuality.Count -gt 0) {
-    Write-Host "`nOptional exit-IP quality check: this sends each confirmed server's exit IP (not your real IP) to the $IpQualityProvider reputation provider." -ForegroundColor Cyan
-    $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the confirmed servers? [y/N]')).Trim()
+    if ($script:NonInteractiveMode) {
+        $qualityAnswer = ''
+    } else {
+        Write-Host "`nOptional exit-IP quality check: this sends each confirmed server's exit IP (not your real IP) to the $IpQualityProvider reputation provider." -ForegroundColor Cyan
+        $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the confirmed servers? [y/N]')).Trim()
+    }
     $doIpQualityCheck = ($qualityAnswer -ieq 'y' -or $qualityAnswer -ieq 'yes')
 }
 if ($doIpQualityCheck -and $confirmedForQuality.Count -gt 0) {
@@ -5370,7 +5432,11 @@ if ($AddBestVpnCount -eq -1) {
         if ($LeakCheck) { $promptTableColumns += $leakConsoleColumns }
         $installableConfirmed | Select-Object $promptTableColumns | Format-Table -AutoSize | Out-Host
         Write-Host ("Choose how many of these servers to add to Windows VPN. Press Enter for {0}, or type 0-20 (0 = add nothing)." -f $defaultAddCount) -ForegroundColor Cyan
-        $addCountText = ([string](Read-Host 'Number of top servers to add')).Trim()
+        if ($script:NonInteractiveMode) {
+            $addCountText = ''
+        } else {
+            $addCountText = ([string](Read-Host 'Number of top servers to add')).Trim()
+        }
         $parsedAddCount = 0
         if ([string]::IsNullOrWhiteSpace($addCountText)) {
             $AddBestVpnCount = $defaultAddCount
