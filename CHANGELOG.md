@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning for its public releases.
 
+## [16.8.0] - 2026-12-31
+
+Combined release: exit-IP quality evaluation, leak checks, and an optional
+graphical interface. The default behavior is unchanged — every new network
+check is opt-in.
+
+### Added
+
+- Optional exit-IP quality (purity) evaluation for confirmed servers,
+  shown before the save-count choice: `-IpQualityCheck`,
+  `-IpQualityProvider Basic|IPQS`, `-IpQualityTopN` (default 10),
+  `-MinPurityScore`, `-IpQualityCacheHours` (default 24), and
+  `-PromptIpQuality` for the launchers. Only the VPN exit IP is sent to the
+  selected reputation provider; the real baseline IP never is. The `Basic`
+  provider needs no key and is labeled a basic estimate; `IPQS` uses the
+  user's own IPQualityScore key from the `SSTP_IPQS_API_KEY` environment
+  variable, which is never written to CSV or logs.
+- Purity score 0–100 (higher is cleaner) with grade (`A+`–`F`), country,
+  ASN, organization, network type, proxy/VPN/Tor/hosting flags, fraud score
+  (IPQS), provider name, and evidence. Insufficient evidence is
+  `INCONCLUSIVE`, never silently safe.
+- `-RankMode Clean` and `-RankMode BalancedClean` (50% speed, 20% latency,
+  30% purity). Existing rank modes are unchanged.
+- Optional `-LeakCheck`: IPv6 and DNS leak status measured while each
+  tunnel is connected, in both the new-server and existing-profile phases.
+  WebRTC is out of scope for PowerShell.
+- Optional WPF graphical interface in `gui/` over the same engine and
+  safety rules. The command line and launchers keep working unchanged.
+- Pester tests in `tests/` (AST-extracted pure helpers, mocked provider
+  fixtures, no network) and GitHub Actions CI running PSScriptAnalyzer and
+  Pester on `windows-latest`.
+
+### Compatibility
+
+- 7 new parameters; the script now has 49 parameters (42 before this
+  release). Without the new switches, no reputation request is made and
+  ranking is unchanged.
+- The 18 exit-IP quality and leak columns are appended after the existing
+  CSV columns: new-server results grow from 43 to 61 columns and the
+  existing-profile check from 45 to 63. Snapshot (8) and inventory (7)
+  schemas are unchanged, and no existing column moves.
+- A low purity score never deletes an existing profile by itself; all
+  deletion safety rules, including the exact uppercase `YES`, are unchanged.
+
 ## [16.5.1] - 2026-12-11
 
 ### Fixed
@@ -297,6 +341,7 @@ semantic versioning for its public releases.
   source, merge by host:port, source-PING shortlist, real tunnel latency,
   partial-download speed samples, ranking, and top-N profile installation.
 
+[16.8.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.8.0
 [16.5.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.5.1
 [16.5.0]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.5.0
 [16.4.1]: https://github.com/maz557/Test-FreeSstpServers/releases/tag/v16.4.1

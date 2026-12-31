@@ -1,6 +1,6 @@
 # Porting Guide
 
-> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.5.1` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks.
+> **Purpose.** This guide describes how to reimplement `Test-FreeSstpServers v16.8.0` in another language without breaking behavioral parity. The normative contract is [SPECIFICATION.md](SPECIFICATION.md); this document covers language choices, architecture, Windows API mapping, migration phases, and risks. Appendix E of the specification defines the optional v16.8.0 exit-IP quality, leak-check, ranking, CSV, and GUI additions.
 
 > **AI-assisted porting.** If you want an AI coding assistant to generate the port, use [PORTING-PROMPT.md](PORTING-PROMPT.md). It contains a copy-paste brief, phase prompts, and a definition-of-done checklist.
 
@@ -18,9 +18,9 @@ A port is successful when the observable behavior matches the reference script:
 - the same speed-ranked retention behavior (`ALL` / `TOP N`, default `TOP 3`) and the same `REMOVE_BY_CHOICE` exclusion rules;
 - the same existing-profile credential fallback on RAS 645/691/649;
 - the same clipboard parsing, including plain `host[:port]` lists, and the source fallback order: a valid clipboard list is authoritative; otherwise the primary, supplementary (VPN Gate), and final plain-host-list sources are tried in order before the interactive source prompt;
-- the same post-results save-count behavior: the confirmed servers are shown sorted by `DownloadMbps` descending, then `-AddBestVpnCount -1` asks for the count (Enter = `3`, valid `0`-`20`, invalid input falls back to the default); direct runs that pass `0`-`20` do not prompt;
+- the same post-results save-count behavior: the confirmed servers are shown sorted by `DownloadMbps` descending (or `SelectionScore` descending in `Clean` / `BalancedClean`), then `-AddBestVpnCount -1` asks for the count (Enter = `3`, valid `0`-`20`, invalid input falls back to the default); direct runs that pass `0`-`20` do not prompt;
 - the same baseline resilience: robust multi-service public-IP lookup, detection of non-RAS virtual tunnels, bounded default-route repair when no direct IP is readable, verification, and rollback on failure;
-- the same ranking and top-N selection, using the download-sorted order the user sees.
+- the same ranking and top-N selection, using the order the user sees (download-sorted by default; `SelectionScore` descending in `Clean` / `BalancedClean`).
 
 Internal structure, concurrency for non-VPN work, and UI styling are free to change. The reference implementation is a single PowerShell script; a port SHOULD split it into modules.
 

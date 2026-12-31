@@ -1,6 +1,23 @@
 # Testing and Acceptance Guide
 
-> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.5.1` and any port behave correctly. The reference script ships without an automated test suite; the checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+> **Purpose.** This document defines how to verify that `Test-FreeSstpServers v16.8.0` and any port behave correctly. The checks below are the acceptance plan. The normative behavior is in [SPECIFICATION.md](SPECIFICATION.md).
+
+## Automated checks (v16.8.0)
+
+The repository ships Pester tests in `tests/IpQuality.Tests.ps1` that extract
+the pure quality/leak helper functions from the main script AST and run them
+against inline fixtures without any network call. The GitHub Actions workflow
+`.github/workflows/ci.yml` runs on `windows-latest`:
+
+```powershell
+Invoke-ScriptAnalyzer -Path ./Test-FreeSstpServers_v16_1.ps1 -Severity Error
+Invoke-ScriptAnalyzer -Path ./tests -Recurse -Severity Error
+Invoke-Pester -Path ./tests
+```
+
+The WPF GUI in `gui/` is not built or tested by CI; build it with the .NET 8
+SDK and treat the first run as a smoke test. The manual checks below remain
+the acceptance plan for full end-to-end behavior.
 
 ---
 

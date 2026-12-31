@@ -13,6 +13,13 @@ sstp_existing_profiles_*.csv
 *.ps1.bak
 *.ps1.bak2
 
+# Local exit-IP quality cache
+.ip-quality-cache.json
+
+# WPF GUI build output
+gui/bin/
+gui/obj/
+
 # Editor and OS files
 .vscode/
 .idea/

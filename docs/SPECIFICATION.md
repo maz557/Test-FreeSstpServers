@@ -1,4 +1,4 @@
-# Test-FreeSstpServers v16.5.1 - Reimplementation Specification
+# Test-FreeSstpServers v16.8.0 - Reimplementation Specification
 
 > **Purpose.** This document is a complete, language-agnostic behavior contract for reimplementing `Test-FreeSstpServers_v16_1.ps1` in another programming language without changing its test logic, safety rules, status strings, CSV columns, or existing-profile removal behavior. Together with [PORTING-PROMPT.md](PORTING-PROMPT.md), it can be given to an AI coding assistant to generate a port in another language.
 
@@ -9,19 +9,19 @@
 | Item | Value |
 |---|---|
 | Document ID | `PRJ-SSTP-V162-EN` |
-| Title | Reimplementation specification for `Test-FreeSstpServers v16.5.1` |
-| Document version | `1.10` |
-| Date | 2026-12-11 |
-| Status | Baseline - includes v16.1.1 profile naming, the v16.1.2 fallback port confirmation, v16.2.0 speed-ranked retention, the v16.2.1 RAS 645 credential fallback, the v16.3.0 default `TOP 3` retention selection, the v16.3.1 plain-host-list clipboard parser, the v16.4.0 normal-launcher top-N prompt, the v16.4.1 normal-launcher source fallback chain, the v16.5.0 post-results save-count prompt, and the v16.5.1 direct-path diagnosis and repair |
+| Title | Reimplementation specification for `Test-FreeSstpServers v16.8.0` |
+| Document version | `1.12` |
+| Date | 2026-12-31 |
+| Status | Baseline - v16.5.1 behavior plus the v16.8.0 combined release: optional exit-IP quality evaluation, optional IPv6/DNS leak checks, purity-aware ranking, and an optional WPF GUI. The normative additions are summarized in Appendix E; all earlier sections remain in force unless Appendix E says otherwise |
 | Language | English |
 | Audience | Developers, software architects, test engineers, operations, product owner |
 | Authorship | Designed and tested by maz557; code written by AI under the maintainer's direction |
 | Reference behavior | `Test-FreeSstpServers_v16_1.ps1` in this repository |
-| Reference size | 4,950 lines, 249,444 bytes |
+| Reference size | 5,558 lines, 281,344 bytes |
 | Reference environment | Windows 10/11, PowerShell 7.6.9, Administrator session |
 | Target language | Not selected; this document is language-agnostic |
 
-The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first; v16.5.1 adds the robust baseline lookup, virtual-tunnel detection, and reversible default-route repair in Section 6.2.
+The repository copy of the script is the reference implementation for this specification. One help-text example path was sanitized before publication. v16.1.1 introduced the new profile naming rule in Section 9.8; v16.1.2 adds the final-fallback port confirmation in Section 6.1; v16.2.0 adds optional speed-ranked retention for existing profiles in Section 7.13.1; v16.2.1 adds an immediate credential fallback for RAS 645 in Section 7.8; v16.3.0 makes `TOP 3` the default retention selection in Section 7.13.1 while keeping the final exact `YES` requirement; v16.3.1 adds plain-host-list parsing to the clipboard path in Section 4.4; v16.4.0 adds the normal-launcher top-N prompt described in Section 9.7; v16.4.1 adds the normal-launcher source fallback chain in Section 4.7 so the interactive source prompt appears only after the clipboard, primary, supplementary, and final sources all fail; v16.5.0 moves the save-count prompt into the engine and runs it only after the download results are displayed, fastest first; v16.5.1 adds the robust baseline lookup, virtual-tunnel detection, and reversible default-route repair in Section 6.2; v16.8.0 adds the optional exit-IP quality checks, leak checks, purity-aware ranking, appended CSV columns, and GUI described in Appendix E.
 
 ### Normative language
 
@@ -97,10 +97,10 @@ Behavioral parity is more important than internal structure. A port MAY use diff
 
 A port is accepted when:
 
-1. All 42 parameters, aliases, defaults, and ranges match.
+1. All 49 parameters, aliases, defaults, and ranges match (42 through v16.5.1, plus the 7 v16.8.0 parameters in Appendix E).
 2. All validation rules `V1`–`V12` fire in the same order with the same messages.
 3. All status, verdict, planned-action, and action-taken strings match exactly.
-4. The four CSV schemas match exactly (43, 45, 8, and 7 columns).
+4. The four CSV schemas match exactly (61, 63, 8, and 7 columns; the 18 v16.8.0 columns are appended after the previous 43/45 and never move existing positions).
 5. `-VerifyExisting -ReportOnly` never deletes a profile.
 6. Existing-profile deletion requires an exact uppercase `YES`.
 7. Every `INCONCLUSIVE` verdict maps to `KEEP`.
@@ -3048,6 +3048,112 @@ All default outputs are written next to the script (or executable). Parent direc
 | **SSTP** | Secure Socket Tunneling Protocol, the VPN tunnel type used by this tool. |
 | **Temporary profile** | A per-user VPN profile created only for testing and removed afterward. |
 | **Verdict** | The existing-profile decision: `ACCEPT`, `REJECT`, `INCONCLUSIVE`, or `SKIPPED`. |
+
+---
+
+## Appendix E. v16.8.0 additions (exit-IP quality, leak checks, GUI)
+
+This appendix is normative for v16.8.0 and supplements the earlier
+sections. Where a count or enum in an earlier section disagrees with this
+appendix, this appendix wins.
+
+### E.1. New parameters
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `-IpQualityCheck` | switch | off | Evaluate exit-IP purity for confirmed servers. Opt-in only. |
+| `-IpQualityProvider` | enum `Basic`, `IPQS` | `Basic` | Reputation provider. `IPQS` reads the user's key from `SSTP_IPQS_API_KEY`. |
+| `-IpQualityTopN` | int | `10` | Check only the top N confirmed servers. |
+| `-MinPurityScore` | number | `0` | Warn/filter below this purity score at final selection; `0` disables. |
+| `-LeakCheck` | switch | off | Measure IPv6 and DNS leak status while each tunnel is connected. |
+| `-IpQualityCacheHours` | number | `24` | Local cache lifetime for quality results. |
+| `-PromptIpQuality` | switch | off | Ask after the results whether to run the quality check; Enter means no. |
+
+`-RankMode` gains `Clean` (purity only) and `BalancedClean`
+(50% speed, 20% latency, 30% purity). `Speed`, `Balanced`, and `Latency`
+formulas are unchanged. The script now defines 49 parameters in total
+(42 through v16.5.1 plus the 7 parameters above).
+
+### E.2. Rules
+
+- Without `-IpQualityCheck` or an explicit yes at the prompt, the tool
+  MUST NOT contact a reputation provider, and ranking MUST be identical to
+  v16.5.1.
+- Only the VPN exit IP MAY be sent to a provider. The baseline (real) IP
+  MUST NOT be sent. The IPQS key MUST NOT appear in CSV, logs, or process
+  arguments.
+- The quality check runs only for confirmed servers, at most
+  `-IpQualityTopN` of them (ordered by DownloadMbps descending), after speed
+  ranking and before the save-count choice. In existing-profile verification
+  it runs after the verification summary and before CSV export, only when
+  `-IpQualityCheck` or an explicit yes to `-PromptIpQuality` is given, and
+  it is report-only: purity never changes a verdict, retention, or removal.
+- Purity is 0–100, higher is cleaner. Grades: `A+` 91–100, `A` 81–90,
+  `B` 66–80, `C` 46–65, `D` 21–45, `F` 0–20.
+- `Basic` scoring starts at 100 and deducts 35 for a proxy flag, 20 for a
+  hosting/datacenter flag, and 10 for a country mismatch. It MUST be
+  labeled a basic estimate. `IPQS` purity is `100 - fraud_score`, with the
+  provider name shown next to the score.
+- A failed, timed-out, or incomplete provider response MUST produce
+  `IpQualityStatus = INCONCLUSIVE` with no purity score; it MUST NOT fail
+  the run and MUST NOT be treated as clean.
+- A low purity score MUST NOT, by itself, delete or mark for deletion any
+  existing profile. All deletion rules in Sections 7 and 10 are unchanged.
+- Results are cached locally in `.ip-quality-cache.json` next to
+  the script (gitignored) with a SHA-256 key over provider and IP and a
+  checked-at expiry; a cache hit MUST NOT consume provider quota. The IPQS
+  API key is read from `SSTP_IPQS_API_KEY`, prompted hidden once per session
+  when absent, and scrubbed from any error evidence.
+- `-LeakCheck` records `Ipv6LeakStatus` and `DnsLeakStatus` measured
+  during the active tunnel in both the new-server and existing-profile
+  phases. IPv6 statuses: `NOT_CHECKED`, `NO_BASELINE_IPV6`, `UNKNOWN`,
+  `IPV6_LEAK`, `IPV6_CHANGED`. DNS statuses: `NOT_CHECKED`, `UNKNOWN`,
+  `DNS_LEAK_SUSPECTED`, `NO_BASELINE_RESOLVER_SEEN`. `NO_BASELINE_IPV6`
+  and `NO_BASELINE_RESOLVER_SEEN` are not safety claims. `DnsLeakStatus`
+  compares the configured IPv4 resolver addresses seen at baseline with those
+  visible while the tunnel is connected: a shared address yields
+  `DNS_LEAK_SUSPECTED` (a suspicion, not proof of a leak), and a missing list
+  yields `UNKNOWN`. WebRTC is out of scope.
+- `-MinPurityScore` filters only the new-server installation list: confirmed
+  servers with no purity score or a lower score are not installed. It never
+  marks or deletes an existing profile.
+- In `Clean` and `BalancedClean` modes, the confirmed console table and the
+  installed-profile selection are ordered by `SelectionScore` descending
+  (tie-breaker DownloadMbps descending, stable), and the console heading
+  reads `SORTED BY SELECTION SCORE, HIGHEST FIRST`. In `Speed`, `Balanced`,
+  and `Latency` modes the v16.5.1 download-speed ordering and heading are
+  unchanged. The results CSV stays sorted by DownloadMbps descending in every
+  mode.
+
+### E.3. CSV additions
+
+The following 18 columns are appended, in this order, after the existing
+columns of both result schemas (61 columns new-server, 63 existing-profile;
+snapshot and inventory schemas unchanged):
+
+```text
+ExitIp, IpQualityStatus, PurityScore, PurityGrade, IpCountry, IpAsn,
+IpOrg, IpNetworkType, IpIsProxy, IpIsVpn, IpIsTor, IpIsHosting,
+IpFraudScore, IpQualityProvider, IpQualityEvidence, IpQualityCheckedAt,
+Ipv6LeakStatus, DnsLeakStatus
+```
+
+When the quality check is off, these columns are present and empty (except
+`ExitIp` and leak statuses when measured), so consumers see one stable
+schema. `IpQualityStatus` values: `NOT_CHECKED`, `CHECKED_BASIC_ESTIMATE`,
+`CHECKED_IPQS`, `INCONCLUSIVE`. `ExitIp` is the plain tunnel exit IP
+(`VPNIPv4`/`VPNIPv6` preferred; for existing profiles never the prefixed
+`VPNPublicIP` summary string).
+
+### E.4. Graphical interface
+
+The optional WPF GUI in `gui/` is a presentation layer over the same
+engine. It MUST preserve every safety rule in this specification, in
+particular: report-only never deletes, deletion requires the exact
+uppercase `YES` in a separate confirmation, and the IP-quality check stays
+opt-in with its privacy explanation visible before it runs. The GUI UI and
+all public documentation are English-only. The command line remains fully
+supported.
 
 ---
 

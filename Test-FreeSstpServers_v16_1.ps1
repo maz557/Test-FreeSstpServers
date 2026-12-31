@@ -1,3 +1,11 @@
+# v16.8.0: v16.5.1 + optional exit-IP quality/leak checks and GUI companion.
+#      - -IpQualityCheck (opt-in, default off) evaluates only the confirmed
+#        tunnel exit IP, never the user's real baseline IP. Providers: Basic
+#        (keyless estimate) or IPQS (user's own API key via environment).
+#      - -RankMode Clean / BalancedClean and -MinPurityScore are optional;
+#        existing Speed/Balanced/Latency behavior is unchanged.
+#      - -LeakCheck (opt-in) records IPv6 and DNS leak status during the
+#        active tunnel. Purity never deletes an existing profile by itself.
 # v16.5.1: v16.5.0 + direct-path diagnosis and repair before the baseline.
 #      - The baseline public IP now uses the multi-service robust lookup.
 #      - If no public IP is readable, the script inspects the IPv4 default route.
@@ -272,9 +280,13 @@
 
 .PARAMETER RankMode
     Final ranking formula:
-      Balanced - 70% normalized download speed + 30% normalized latency (default)
-      Speed    - download speed only
-      Latency  - measured latency only
+      Balanced      - 70% normalized download speed + 30% normalized latency (default)
+      Speed         - download speed only
+      Latency       - measured latency only
+      Clean         - exit-IP purity score only (requires -IpQualityCheck or -PromptIpQuality)
+      BalancedClean - 50% speed + 20% latency + 30% purity (requires -IpQualityCheck or -PromptIpQuality)
+    For Clean and BalancedClean, the confirmed table and installed profiles are
+    ordered by SelectionScore descending instead of download speed.
 
 .PARAMETER MaxServers
     Test only the first N servers after the PING sort. Range 0-10000.
@@ -325,7 +337,8 @@
     Number of fastest confirmed servers to add to Windows VPN at the end.
     Range -1, 0-20. Default 3; 0 disables profile creation. Only servers whose
     tunnel and internet download were verified are added. The confirmed table
-    and the added profiles are ordered by DownloadMbps descending. New profiles
+    and the added profiles are ordered by DownloadMbps descending (or by
+    SelectionScore descending in Clean and BalancedClean modes). New profiles
     are named "<country> - <host>" (plus -p<port> for non-443 endpoints).
     Existing profiles with the same name or the same host:port are skipped. New
     profiles keep -Username/-Password. -1 asks after the download results are
@@ -416,6 +429,42 @@
     Seconds to wait before retrying an existing-profile dial after RAS
     619/628/629/631 (the remote terminated the connection). Range 0-60.
     Default 15.
+
+.PARAMETER IpQualityCheck
+    Opt-in: evaluate the exit-IP quality (purity) of confirmed servers after the
+    speed test and before the save-count choice. Off by default; when off, no
+    reputation provider is contacted. Only the VPN exit IP is sent, never the
+    real baseline IP. A failed lookup is INCONCLUSIVE, never silently clean.
+
+.PARAMETER PromptIpQuality
+    Ask after the results (or after existing-profile verification) whether to
+    run the exit-IP quality check. Enter or any answer other than y/yes means no.
+    Used by the normal launcher; ignored when -IpQualityCheck is already set.
+
+.PARAMETER IpQualityProvider
+    Reputation provider for -IpQualityCheck:
+      Basic - keyless ip-api.com estimate (proxy/hosting flags, 0-100 score)
+      IPQS  - IPQualityScore fraud score; uses SSTP_IPQS_API_KEY or a hidden prompt
+    Default Basic.
+
+.PARAMETER IpQualityTopN
+    Check only the first N confirmed servers after speed sorting.
+    Range 1-50. Default 10.
+
+.PARAMETER MinPurityScore
+    Filter for new-server installation only: confirmed servers with no purity
+    score or a score below this value are not installed. Range 0-100. Default 0
+    (disabled). Requires -IpQualityCheck or -PromptIpQuality. Ignored for
+    existing-profile verification and never deletes or marks existing profiles.
+
+.PARAMETER IpQualityCacheHours
+    Lifetime of the local quality cache (.ip-quality-cache.json next to the
+    script). Range 0-720 hours. Default 24; 0 disables cache reads/writes.
+
+.PARAMETER LeakCheck
+    Opt-in: while each VPN tunnel is connected, record IPv6 and DNS leak status
+    in the results CSV (Ipv6LeakStatus, DnsLeakStatus). WebRTC leaks are out of
+    scope for PowerShell.
 
 .PARAMETER Help
     Show this help text and exit.
@@ -521,11 +570,13 @@
     to five verified profiles.
 
 .NOTES
-    Version  : v16.5.1
+    Version  : v16.8.0
     Requires : Windows 10/11, PowerShell 7+, Administrator
     The results CSV stays sorted by DownloadMbps descending even when -RankMode is
-    Balanced or Latency. The confirmed table and Windows-profile selection also
-    use DownloadMbps descending; SelectionScore remains available as a column.
+    Balanced or Latency. For Speed/Balanced/Latency the confirmed table and
+    Windows-profile selection also use DownloadMbps descending. For Clean and
+    BalancedClean they use SelectionScore descending. SelectionScore remains
+    available as a CSV column in every mode.
     Source column: identifies where the row came from (for example ipspeed.info,
     VPN Gate, clipboard, or local HTML). Duplicate host:port endpoints are merged.
     For detailed help: Get-Help .\Test-FreeSstpServers_v16_1.ps1 -Full
@@ -547,7 +598,7 @@ param(
     [ValidateRange(1, 65535)] [int]$LatencyTestPort = 443,
     [ValidateRange(250, 10000)] [int]$LatencyTimeoutMs = 2000,
     [ValidateRange(1, 5)] [int]$LatencySamples = 1,
-    [ValidateSet('Speed', 'Balanced', 'Latency')] [string]$RankMode = 'Balanced',
+    [ValidateSet('Speed', 'Balanced', 'Latency', 'Clean', 'BalancedClean')] [string]$RankMode = 'Balanced',
     [ValidateRange(0, 10000)] [int]$MaxServers = 0,
     [Alias('PortFilter')] [ValidateSet('All', '443', 'Non443')] [string]$PortMode = 'All',
     [ValidateRange(250, 10000)] [int]$TcpTimeoutMs = 1800,
@@ -573,6 +624,13 @@ param(
     [ValidateRange(1, 5)] [int]$ExistingTcpAttempts = 3,
     [ValidateRange(0, 10)] [int]$ExistingTcpRetryDelaySec = 1,
     [ValidateRange(0, 60)] [int]$TransientDialRetryDelaySec = 15,
+    [switch]$IpQualityCheck,
+    [switch]$PromptIpQuality,
+    [ValidateSet('Basic', 'IPQS')] [string]$IpQualityProvider = 'Basic',
+    [ValidateRange(1, 50)] [int]$IpQualityTopN = 10,
+    [ValidateRange(0, 100)] [int]$MinPurityScore = 0,
+    [ValidateRange(0, 720)] [int]$IpQualityCacheHours = 24,
+    [switch]$LeakCheck,
     [switch]$Help
 )
 
@@ -623,6 +681,12 @@ if ($ListExisting -and ($VerifyExisting -or $PruneFirst -or $ListOnly -or $Extra
 }
 if ($ListExisting -and $ReportOnly) {
     throw '-ListExisting does not delete anything; -ReportOnly is not needed.'
+}
+if ($MinPurityScore -gt 0 -and -not ($IpQualityCheck -or $PromptIpQuality)) {
+    throw '-MinPurityScore requires -IpQualityCheck or -PromptIpQuality.'
+}
+if ($RankMode -in @('Clean', 'BalancedClean') -and -not ($IpQualityCheck -or $PromptIpQuality)) {
+    throw "-RankMode $RankMode requires -IpQualityCheck or -PromptIpQuality."
 }
 
 function Test-IsAdministrator {
@@ -1877,10 +1941,330 @@ function Measure-DownloadSpeed {
     }
 }
 
+
+# ===================== EXIT-IP QUALITY (OPTIONAL, OPT-IN) =====================
+# These helpers evaluate only the confirmed tunnel exit IP. The user's real
+# baseline IP is never sent to a reputation provider. A failed or incomplete
+# lookup is INCONCLUSIVE, never "safe" and never a deletion verdict.
+
+function Get-IpPurityGrade {
+    param([AllowNull()][object]$Score)
+    if ($null -eq $Score) { return '' }
+    $value = [double]$Score
+    if ($value -ge 91) { return 'A+' }
+    if ($value -ge 81) { return 'A' }
+    if ($value -ge 66) { return 'B' }
+    if ($value -ge 46) { return 'C' }
+    if ($value -ge 21) { return 'D' }
+    return 'F'
+}
+
+function Get-BasicIpQualityScore {
+    param(
+        [AllowNull()][object]$IsProxy,
+        [AllowNull()][object]$IsHosting,
+        [bool]$CountryMismatch = $false
+    )
+    if ($null -eq $IsProxy -or $null -eq $IsHosting) { return $null }
+    $score = 100.0
+    if ([bool]$IsProxy) { $score -= 35 }
+    if ([bool]$IsHosting) { $score -= 20 }
+    if ($CountryMismatch) { $score -= 10 }
+    if ($score -lt 0) { $score = 0 }
+    return [math]::Round($score, 2)
+}
+
+function New-IpQualityResult {
+    param([string]$Status = 'INCONCLUSIVE', [string]$Provider = '')
+    return [pscustomobject]@{
+        IpQualityStatus    = $Status
+        PurityScore        = $null
+        PurityGrade        = ''
+        IpCountry          = ''
+        IpAsn              = ''
+        IpOrg              = ''
+        IpNetworkType      = ''
+        IpIsProxy          = $null
+        IpIsVpn            = $null
+        IpIsTor            = $null
+        IpIsHosting        = $null
+        IpFraudScore       = $null
+        IpQualityProvider  = $Provider
+        IpQualityEvidence  = ''
+        IpQualityCheckedAt = ''
+    }
+}
+
+function ConvertFrom-IpApiQualityResponse {
+    param(
+        [Parameter(Mandatory)][object]$Response,
+        [string]$ExpectedCountry = ''
+    )
+    $result = New-IpQualityResult -Provider 'Basic(ip-api)'
+    if ([string]$Response.status -ne 'success') {
+        $result.IpQualityEvidence = "ip-api status: $($Response.status) $($Response.message)".Trim()
+        return $result
+    }
+    $propertyNames = @($Response.PSObject.Properties.Name)
+    if ($propertyNames -notcontains 'proxy' -or $propertyNames -notcontains 'hosting' -or
+        $null -eq $Response.proxy -or $null -eq $Response.hosting) {
+        $result.IpQualityEvidence = 'Incomplete ip-api response: missing proxy/hosting flags.'
+        return $result
+    }
+    $result.IpCountry = [string]$Response.country
+    $result.IpAsn = [string]$Response.as
+    $result.IpOrg = [string]$Response.org
+    if ([string]::IsNullOrWhiteSpace($result.IpOrg)) { $result.IpOrg = [string]$Response.isp }
+    $result.IpIsProxy = [bool]$Response.proxy
+    $result.IpIsHosting = [bool]$Response.hosting
+    $result.IpNetworkType = if ([bool]$Response.mobile) { 'Mobile' }
+        elseif ([bool]$Response.hosting) { 'Datacenter' } else { 'Residential/Business' }
+    $countryMismatch = $false
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedCountry) -and
+        -not [string]::IsNullOrWhiteSpace($result.IpCountry) -and
+        $ExpectedCountry -ine $result.IpCountry) { $countryMismatch = $true }
+    $score = Get-BasicIpQualityScore -IsProxy $result.IpIsProxy -IsHosting $result.IpIsHosting -CountryMismatch $countryMismatch
+    $result.PurityScore = $score
+    $result.PurityGrade = Get-IpPurityGrade -Score $score
+    $result.IpQualityStatus = if ($null -ne $score) { 'CHECKED_BASIC_ESTIMATE' } else { 'INCONCLUSIVE' }
+    $flags = @()
+    if ($result.IpIsProxy) { $flags += 'proxy' }
+    if ($result.IpIsHosting) { $flags += 'hosting' }
+    if ([bool]$Response.mobile) { $flags += 'mobile' }
+    if ($countryMismatch) { $flags += 'country-mismatch' }
+    $result.IpQualityEvidence = if ($flags.Count) { $flags -join ';' } else { 'no proxy/hosting flag from Basic source' }
+    return $result
+}
+
+function ConvertFrom-IpqsQualityResponse {
+    param([Parameter(Mandatory)][object]$Response)
+    $result = New-IpQualityResult -Provider 'IPQS'
+    if ($Response.PSObject.Properties.Name -contains 'success' -and -not [bool]$Response.success) {
+        $result.IpQualityEvidence = "IPQS error: $($Response.message)".Trim()
+        return $result
+    }
+    if ($null -eq $Response.fraud_score) {
+        $result.IpQualityEvidence = 'IPQS response had no fraud_score.'
+        return $result
+    }
+    $fraud = [double]$Response.fraud_score
+    $result.IpFraudScore = $fraud
+    $result.PurityScore = [math]::Round([math]::Max(0, [math]::Min(100, 100 - $fraud)), 2)
+    $result.PurityGrade = Get-IpPurityGrade -Score $result.PurityScore
+    $result.IpCountry = [string]$Response.country_code
+    $result.IpAsn = [string]$Response.ASN
+    $result.IpOrg = [string]$Response.organization
+    if ([string]::IsNullOrWhiteSpace($result.IpOrg)) { $result.IpOrg = [string]$Response.ISP }
+    $result.IpIsProxy = [bool]$Response.proxy
+    $result.IpIsVpn = [bool]($Response.vpn -or $Response.active_vpn)
+    $result.IpIsTor = [bool]($Response.tor -or $Response.active_tor)
+    $result.IpNetworkType = [string]$Response.connection_type
+    $result.IpIsHosting = [bool]($result.IpNetworkType -match '(?i)data\s*center|datacenter|hosting')
+    $result.IpQualityStatus = 'CHECKED_IPQS'
+    $flags = @()
+    if ($result.IpIsProxy) { $flags += 'proxy' }
+    if ($result.IpIsVpn) { $flags += 'vpn' }
+    if ($result.IpIsTor) { $flags += 'tor' }
+    if ($result.IpIsHosting) { $flags += 'hosting' }
+    if ([bool]$Response.recent_abuse) { $flags += 'recent-abuse' }
+    if ([bool]$Response.bot_status) { $flags += 'bot' }
+    $result.IpQualityEvidence = "fraud_score=$fraud" + $(if ($flags.Count) { ';' + ($flags -join ';') } else { ';no proxy/vpn/tor flag' })
+    return $result
+}
+
+function Get-IpQualityCacheKey {
+    param([Parameter(Mandatory)][string]$Provider, [Parameter(Mandatory)][string]$Ip)
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$Provider|$Ip")
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+}
+
+function Invoke-IpQualityLookup {
+    param(
+        [Parameter(Mandatory)][string]$Ip,
+        [ValidateSet('Basic', 'IPQS')][string]$Provider = 'Basic',
+        [string]$ExpectedCountry = '',
+        [int]$CacheHours = 24,
+        [string]$CachePath = ''
+    )
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($Ip, [ref]$parsed)) {
+        $bad = New-IpQualityResult -Provider $Provider
+        $bad.IpQualityEvidence = 'Exit IP was not a valid IP address.'
+        return $bad
+    }
+    if ([string]::IsNullOrWhiteSpace($CachePath)) {
+        $CachePath = Join-Path $PSScriptRoot '.ip-quality-cache.json'
+    }
+    $cacheKey = Get-IpQualityCacheKey -Provider $Provider -Ip $Ip
+    $cache = @{}
+    if ($CacheHours -gt 0 -and (Test-Path -LiteralPath $CachePath)) {
+        try {
+            $loaded = Get-Content -LiteralPath $CachePath -Raw | ConvertFrom-Json
+            foreach ($prop in $loaded.PSObject.Properties) { $cache[$prop.Name] = $prop.Value }
+            if ($cache.ContainsKey($cacheKey)) {
+                $entry = $cache[$cacheKey]
+                $checkedAt = [datetime]::Parse([string]$entry.IpQualityCheckedAt).ToUniversalTime()
+                if (((Get-Date).ToUniversalTime() - $checkedAt).TotalHours -le $CacheHours) {
+                    return $entry
+                }
+            }
+        } catch { $cache = @{} }
+    }
+
+    $result = $null
+    $lastError = ''
+    for ($attempt = 1; $attempt -le 2 -and $null -eq $result; $attempt++) {
+        $apiKey = ''
+        try {
+            if ($Provider -eq 'IPQS') {
+                $apiKey = [Environment]::GetEnvironmentVariable('SSTP_IPQS_API_KEY')
+                if ([string]::IsNullOrWhiteSpace($apiKey)) {
+                    # Prompt once per session; the key stays in memory only.
+                    if (-not $script:IpqsKeyPrompted) {
+                        $script:IpqsKeyPrompted = $true
+                        $secure = Read-Host 'IPQS API key (input hidden; set SSTP_IPQS_API_KEY to avoid this prompt)' -AsSecureString
+                        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+                        try {
+                            $script:IpqsSessionKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+                        } finally {
+                            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+                        }
+                    }
+                    $apiKey = [string]$script:IpqsSessionKey
+                }
+                if ([string]::IsNullOrWhiteSpace($apiKey)) { throw 'IPQS API key was not provided.' }
+                $uri = "https://ipqualityscore.com/api/json/ip/$([uri]::EscapeDataString($apiKey))/$([uri]::EscapeDataString($Ip))?strictness=1"
+                $response = Invoke-RestMethod -Uri $uri -TimeoutSec 5 -ErrorAction Stop
+                $result = ConvertFrom-IpqsQualityResponse -Response $response
+            } else {
+                $fields = 'status,message,country,countryCode,isp,org,as,proxy,hosting,mobile,query'
+                $uri = "http://ip-api.com/json/$([uri]::EscapeDataString($Ip))?fields=$fields"
+                $response = Invoke-RestMethod -Uri $uri -TimeoutSec 5 -ErrorAction Stop
+                $result = ConvertFrom-IpApiQualityResponse -Response $response -ExpectedCountry $ExpectedCountry
+            }
+        } catch {
+            $lastError = $_.Exception.GetBaseException().Message
+            if (-not [string]::IsNullOrWhiteSpace($apiKey)) {
+                $lastError = $lastError.Replace($apiKey, '[redacted]')
+                $encodedKey = [uri]::EscapeDataString($apiKey)
+                if ($encodedKey -ne $apiKey) { $lastError = $lastError.Replace($encodedKey, '[redacted]') }
+            }
+            if ($attempt -eq 1) { Start-Sleep -Milliseconds 750 }
+        }
+    }
+    if ($null -eq $result) {
+        $result = New-IpQualityResult -Provider $Provider
+        $result.IpQualityEvidence = "Lookup failed: $lastError"
+    }
+    $result.IpQualityCheckedAt = (Get-Date).ToUniversalTime().ToString('o')
+    if ($CacheHours -gt 0 -and $result.IpQualityStatus -ne 'INCONCLUSIVE') {
+        try {
+            $cache[$cacheKey] = $result
+            $cache | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $CachePath -Encoding utf8
+        } catch { }
+    }
+    return $result
+}
+
+function Initialize-IpQualityFields {
+    param([Parameter(Mandatory)][object]$Record)
+    $defaults = [ordered]@{
+        ExitIp = ''; IpQualityStatus = 'NOT_CHECKED'; PurityScore = $null; PurityGrade = ''
+        IpCountry = ''; IpAsn = ''; IpOrg = ''; IpNetworkType = ''
+        IpIsProxy = $null; IpIsVpn = $null; IpIsTor = $null; IpIsHosting = $null
+        IpFraudScore = $null; IpQualityProvider = ''; IpQualityEvidence = ''
+        IpQualityCheckedAt = ''; Ipv6LeakStatus = 'NOT_CHECKED'; DnsLeakStatus = 'NOT_CHECKED'
+    }
+    foreach ($name in $defaults.Keys) {
+        if (-not ($Record.PSObject.Properties.Name -contains $name)) {
+            $Record | Add-Member -NotePropertyName $name -NotePropertyValue $defaults[$name]
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$Record.ExitIp)) {
+        # Prefer the plain per-family address. Existing-profile records store
+        # VPNPublicIP as 'IPv4=x; IPv6=y', which is not a bare exit IP. When a
+        # record has per-family change flags, never pick a family that stayed
+        # on the baseline address: that would send the real IP to a provider.
+        $names = @('VPNIPv4', 'VPNIPv6', 'VPNPublicIP')
+        $hasChangeFlags = ($Record.PSObject.Properties.Name -contains 'IPv4Changed') -or
+            ($Record.PSObject.Properties.Name -contains 'IPv6Changed')
+        if ($hasChangeFlags) {
+            $names = @()
+            if (([string]$Record.IPv4Changed -eq 'Yes')) { $names += 'VPNIPv4' }
+            if (([string]$Record.IPv6Changed -eq 'Yes')) { $names += 'VPNIPv6' }
+            # A prefixed VPNPublicIP summary is acceptable only when the public
+            # IP actually changed; otherwise it may still be the baseline IP.
+            if ([string]$Record.PublicIPChanged -eq 'Yes' -or [string]$Record.PublicIPChanged -eq '') {
+                $names += 'VPNPublicIP'
+            }
+        }
+        foreach ($name in $names) {
+            if (-not ($Record.PSObject.Properties.Name -contains $name)) { continue }
+            $candidate = ([string]$Record.$name).Trim()
+            if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+            if ($candidate -match '^(?:IPv4|IPv6)=(.+)$') { $candidate = $Matches[1].Trim() }
+            if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+                $parsedExit = $null
+                if ([System.Net.IPAddress]::TryParse($candidate, [ref]$parsedExit)) {
+                    $Record.ExitIp = $candidate
+                    break
+                }
+            }
+        }
+    }
+    return $Record
+}
+
+function Invoke-IpQualityChecks {
+    param(
+        [Parameter(Mandatory)][object[]]$Records,
+        [ValidateSet('Basic', 'IPQS')][string]$Provider = 'Basic',
+        [int]$TopN = 10,
+        [int]$CacheHours = 24
+    )
+    $checked = 0
+    foreach ($record in $Records) {
+        Initialize-IpQualityFields -Record $record | Out-Null
+        if ($checked -ge $TopN) { continue }
+        $exitIp = [string]$record.ExitIp
+        if ([string]::IsNullOrWhiteSpace($exitIp)) { continue }
+        $expectedCountry = if ($record.PSObject.Properties.Name -contains 'Country') { [string]$record.Country } else { '' }
+        $quality = Invoke-IpQualityLookup -Ip $exitIp -Provider $Provider `
+            -ExpectedCountry $expectedCountry -CacheHours $CacheHours
+        foreach ($name in @('IpQualityStatus','PurityScore','PurityGrade','IpCountry','IpAsn','IpOrg',
+                'IpNetworkType','IpIsProxy','IpIsVpn','IpIsTor','IpIsHosting','IpFraudScore',
+                'IpQualityProvider','IpQualityEvidence','IpQualityCheckedAt')) {
+            $record.$name = $quality.$name
+        }
+        $checked++
+        Start-Sleep -Milliseconds 250
+    }
+    return $checked
+}
+
+function Get-CurrentDnsServers {
+    try {
+        return @(Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction Stop |
+            ForEach-Object { @($_.ServerAddresses) } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+            Select-Object -Unique)
+    } catch { return @() }
+}
+
+function Get-DnsLeakStatus {
+    param([string[]]$BaselineDnsServers = @(), [string[]]$TunnelDnsServers = @())
+    if ($BaselineDnsServers.Count -eq 0 -or $TunnelDnsServers.Count -eq 0) { return 'UNKNOWN' }
+    foreach ($server in $TunnelDnsServers) {
+        if ($BaselineDnsServers -contains $server) { return 'DNS_LEAK_SUSPECTED' }
+    }
+    return 'NO_BASELINE_RESOLVER_SEEN'
+}
+
 function Add-SelectionScores {
     param(
         [Parameter(Mandatory)][object[]]$Records,
-        [ValidateSet('Speed', 'Balanced', 'Latency')][string]$RankMode = 'Balanced'
+        [ValidateSet('Speed', 'Balanced', 'Latency', 'Clean', 'BalancedClean')][string]$RankMode = 'Balanced'
     )
 
     if ($Records.Count -eq 0) { return @() }
@@ -1935,9 +2319,15 @@ function Add-SelectionScores {
             if ($latencyScore -lt 0) { $latencyScore = 0 }
         }
 
+        $purityScore = 0.0
+        if ($record.PSObject.Properties.Name -contains 'PurityScore' -and $null -ne $record.PurityScore) {
+            $purityScore = [double]$record.PurityScore
+        }
         $selectionScore = switch ($RankMode) {
             'Speed' { $speedScore }
             'Latency' { $latencyScore }
+            'Clean' { $purityScore }
+            'BalancedClean' { [math]::Round((0.5 * $speedScore + 0.2 * $latencyScore + 0.3 * $purityScore), 2) }
             default { [math]::Round((0.7 * $speedScore + 0.3 * $latencyScore), 2) }
         }
 
@@ -2213,6 +2603,7 @@ function Get-RasErrorCode {
 }
 
 function Set-VpnConnectionCredentials {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'RAS phonebook credentials are plain strings by design and are never written to CSV files or logs.')]
     param(
         [Parameter(Mandatory)][string]$ProfileName,
         [Parameter(Mandatory)][string]$UserName,
@@ -2689,6 +3080,7 @@ function Remove-ExistingVpnProfile {
 }
 
 function Test-ExistingSstpProfile {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'RAS phonebook credentials are plain strings by design and are never written to CSV files or logs.')]
     # Tests one existing Windows SSTP profile with the v16 measurement engine.
     # Returns [pscustomobject]@{ Record = <verification record> }.
     #
@@ -2723,6 +3115,8 @@ function Test-ExistingSstpProfile {
         [Parameter(Mandatory)][int]$ExistingTcpAttempts,
         [Parameter(Mandatory)][int]$ExistingTcpRetryDelaySec,
         [Parameter(Mandatory)][ValidateSet('Balanced', 'Conservative')][string]$ExistingRemovalMode,
+        [switch]$LeakCheck,
+        [string[]]$BaselineDnsServers = @(),
         [switch]$TrySstpAfterTcpTimeout
     )
 
@@ -2772,6 +3166,24 @@ function Test-ExistingSstpProfile {
         ActionTaken            = ''
         PostTestDisconnectFailed = $false
         Error                  = ''
+        ExitIp                 = ''
+        IpQualityStatus        = 'NOT_CHECKED'
+        PurityScore            = $null
+        PurityGrade            = ''
+        IpCountry              = ''
+        IpAsn                  = ''
+        IpOrg                  = ''
+        IpNetworkType          = ''
+        IpIsProxy              = $null
+        IpIsVpn                = $null
+        IpIsTor                = $null
+        IpIsHosting            = $null
+        IpFraudScore           = $null
+        IpQualityProvider      = ''
+        IpQualityEvidence      = ''
+        IpQualityCheckedAt     = ''
+        Ipv6LeakStatus         = 'NOT_CHECKED'
+        DnsLeakStatus          = 'NOT_CHECKED'
     }
     $profileName = [string]$ExistingProfile.Name
     $testStarted = $false
@@ -3070,6 +3482,15 @@ function Test-ExistingSstpProfile {
             $record.RouteVerificationFamily = 'Incomplete comparison'
         }
 
+        if ($LeakCheck) {
+            $record.Ipv6LeakStatus = if (-not $BaselineIPv6) { 'NO_BASELINE_IPV6' }
+                elseif (-not $vpnIp6) { 'UNKNOWN' }
+                elseif ($BaselineIPv6 -eq $vpnIp6) { 'IPV6_LEAK' }
+                else { 'IPV6_CHANGED' }
+            $record.DnsLeakStatus = Get-DnsLeakStatus -BaselineDnsServers @($BaselineDnsServers) `
+                -TunnelDnsServers @(Get-CurrentDnsServers)
+        }
+
         $tunnelLatency = Measure-TunnelLatency -HostName $LatencyTestHost -Port $LatencyTestPort -TimeoutMs $LatencyTimeoutMs -Samples $LatencySamples
         $record.VPNLatencyMs = $tunnelLatency.LatencyMs
         $record.VPNLatencyMethod = $tunnelLatency.Method
@@ -3282,6 +3703,7 @@ function Resolve-ExistingProfileRetentionSelection {
 }
 
 function Invoke-ExistingProfileVerification {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'RAS phonebook credentials are plain strings by design and are never written to CSV files or logs.')]
     # Orchestrates the existing-profile verification phase:
     #   1. collect Windows SSTP VPN profiles (both phonebooks),
     #   2. confirm the no-VPN baseline interactively,
@@ -3314,7 +3736,8 @@ function Invoke-ExistingProfileVerification {
         [Parameter(Mandatory)][bool]$ContinueAfterLocalRas633,
         [Parameter(Mandatory)][bool]$TrySstpAfterTcpTimeout,
         [Parameter(Mandatory)][bool]$KeepBestExisting,
-        [Parameter(Mandatory)][bool]$ReportOnly
+        [Parameter(Mandatory)][bool]$ReportOnly,
+        [switch]$LeakCheck
     )
 
     $phaseLabel = if ($Mode -eq 'Standalone') {
@@ -3429,7 +3852,8 @@ function Invoke-ExistingProfileVerification {
 
     $baselineIPv4Display = if ($baselineIPv4) { $baselineIPv4 } else { '(unavailable)' }
     $baselineIPv6Display = if ($baselineIPv6) { $baselineIPv6 } else { '(unavailable)' }
-    Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Display; primary route check: $routeTestFamily" -ForegroundColor DarkGray
+    $baselineDnsServers = @(Get-CurrentDnsServers)
+Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Display; primary route check: $routeTestFamily" -ForegroundColor DarkGray
     if (-not $baselineAvailable) {
         Write-Host 'No measurable baseline IP: connected profiles will be kept as INCONCLUSIVE. TCP/dial failures are still tested.' -ForegroundColor Yellow
     }
@@ -3526,6 +3950,8 @@ function Invoke-ExistingProfileVerification {
             ExistingTcpAttempts = $ExistingTcpAttempts
             ExistingTcpRetryDelaySec = $ExistingTcpRetryDelaySec
             ExistingRemovalMode = $ExistingRemovalMode
+            LeakCheck = [bool]$LeakCheck
+            BaselineDnsServers = @($baselineDnsServers)
             TrySstpAfterTcpTimeout = [bool]$TrySstpAfterTcpTimeout
         }
         $outcome = Test-ExistingSstpProfile @testParams
@@ -3639,6 +4065,32 @@ function Invoke-ExistingProfileVerification {
         Write-Host ''
         Write-Host '====== REJECTED: PROFILES MARKED FOR REMOVAL ======' -ForegroundColor Yellow
         $rejected | Select-Object ProfileName, Scope, ServerAddress, Status, Error | Format-Table -Wrap -AutoSize | Out-Host
+    }
+
+    # v16.8.0: initialize the quality/leak columns and optionally evaluate the
+    # working profiles after the summary. This is report-only and runs before
+    # retention/removal so purity never changes a verdict, retention, or
+    # deletion decision.
+    foreach ($existingRecord in $results) { Initialize-IpQualityFields -Record $existingRecord | Out-Null }
+    $acceptedForQuality = @($results | Where-Object {
+            [string]$_.Verdict -eq 'ACCEPT' -and
+            [string]$_.Status -eq 'WORKING_TUNNEL_AND_INTERNET' -and
+            -not [string]::IsNullOrWhiteSpace([string]$_.ExitIp)
+        } | Sort-Object -Property @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true } -Stable)
+    $doExistingQualityCheck = [bool]$IpQualityCheck
+    if (-not $doExistingQualityCheck -and $PromptIpQuality -and $acceptedForQuality.Count -gt 0) {
+        Write-Host "`nOptional exit-IP quality check: this sends each working profile's exit IP (not your real IP) to the $IpQualityProvider reputation provider." -ForegroundColor Cyan
+        try {
+            $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the working profiles? [y/N]')).Trim()
+        } catch {
+            $qualityAnswer = ''
+        }
+        $doExistingQualityCheck = ($qualityAnswer -ieq 'y' -or $qualityAnswer -ieq 'yes')
+    }
+    if ($doExistingQualityCheck -and $acceptedForQuality.Count -gt 0) {
+        Write-Host ("Checking exit-IP quality for up to {0} existing profile(s) via {1} (report only; purity never deletes a profile)." -f $IpQualityTopN, $IpQualityProvider) -ForegroundColor Cyan
+        Invoke-IpQualityChecks -Records $acceptedForQuality -Provider $IpQualityProvider `
+            -TopN $IpQualityTopN -CacheHours $IpQualityCacheHours | Out-Null
     }
 
     $deletedCount = 0
@@ -3780,9 +4232,28 @@ function Invoke-ExistingProfileVerification {
         }
     }
 
+    # Explicit schema projection: the 45 v16.5.1 columns stay first, then the
+    # 18 v16.8.0 quality/leak columns, regardless of which record came first.
+    $existingResultCsvColumns = @(
+        'ProfileName', 'Scope', 'ServerAddress', 'Host', 'Port', 'WasConnectedAtStart',
+        'TcpReachable', 'TcpConnectMs', 'TcpProbeError', 'TcpAttempts',
+        'CredentialSource', 'DialAttempts', 'VPNConnected', 'VPNConnectSeconds',
+        'BaselineIPv4', 'VPNIPv4', 'IPv4Changed', 'BaselineIPv6', 'VPNIPv6',
+        'IPv6Changed', 'RouteVerificationFamily', 'VPNPublicIP', 'PublicIPChanged',
+        'VPNLatencyMs', 'VPNLatencyMethod', 'VPNLatencySamples', 'VPNLatencyMin',
+        'VPNLatencyMax', 'VPNLatencyError', 'DownloadMbps', 'DownloadMB',
+        'DownloadSeconds', 'DownloadComplete', 'DownloadSamples', 'DownloadMinMbps',
+        'DownloadMaxMbps', 'DownloadError', 'InternetReachable', 'InternetCheckUrl',
+        'Status', 'Verdict', 'PlannedAction', 'ActionTaken',
+        'PostTestDisconnectFailed', 'Error',
+        'ExitIp', 'IpQualityStatus', 'PurityScore', 'PurityGrade', 'IpCountry',
+        'IpAsn', 'IpOrg', 'IpNetworkType', 'IpIsProxy', 'IpIsVpn', 'IpIsTor',
+        'IpIsHosting', 'IpFraudScore', 'IpQualityProvider', 'IpQualityEvidence',
+        'IpQualityCheckedAt', 'Ipv6LeakStatus', 'DnsLeakStatus'
+    )
     $csvPath = Join-Path $PSScriptRoot ("sstp_existing_profile_check_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     try {
-        $results | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8 -ErrorAction Stop
+        $results | Select-Object $existingResultCsvColumns | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8 -ErrorAction Stop
         Write-Host ("Full verification CSV report: {0}" -f $csvPath) -ForegroundColor Cyan
     } catch {
         $csvPath = ''
@@ -3845,6 +4316,7 @@ if ($VerifyExisting -or $PruneFirst) {
         TrySstpAfterTcpTimeout = [bool]$TrySstpAfterTcpTimeout
         KeepBestExisting = [bool]$KeepBestExisting
         ReportOnly = [bool]$ReportOnly
+        LeakCheck = [bool]$LeakCheck
     }
     $null = Invoke-ExistingProfileVerification @verifyParams
 
@@ -4340,6 +4812,7 @@ while ($true) {
 
 $baselineIPv4Display = if ($baselineIPv4) { $baselineIPv4 } else { '(unavailable)' }
 $baselineIPv6Display = if ($baselineIPv6) { $baselineIPv6 } else { '(unavailable)' }
+$baselineDnsServers = @(Get-CurrentDnsServers)
 Write-Host "Baseline public IPv4: $baselineIPv4Display; IPv6: $baselineIPv6Display; primary route check: $routeTestFamily" -ForegroundColor DarkGray
 if (-not $baselineIPv4 -and -not $baselineIPv6) {
     Write-Warning 'No measurable baseline IP: connected profiles will be reported as CONNECTED_IP_UNKNOWN, because the tunnel route cannot be compared against a direct address.'
@@ -4419,6 +4892,24 @@ foreach ($server in $servers) {
         SelectionScore = $null
         Status = ''
         Error = ''
+        ExitIp = ''
+        IpQualityStatus = 'NOT_CHECKED'
+        PurityScore = $null
+        PurityGrade = ''
+        IpCountry = ''
+        IpAsn = ''
+        IpOrg = ''
+        IpNetworkType = ''
+        IpIsProxy = $null
+        IpIsVpn = $null
+        IpIsTor = $null
+        IpIsHosting = $null
+        IpFraudScore = $null
+        IpQualityProvider = ''
+        IpQualityEvidence = ''
+        IpQualityCheckedAt = ''
+        Ipv6LeakStatus = 'NOT_CHECKED'
+        DnsLeakStatus = 'NOT_CHECKED'
     }
 
     $tcp = Test-TcpPort -HostName $target.Host -PortNumber $target.Port -TimeoutMs $TcpTimeoutMs
@@ -4561,7 +5052,7 @@ foreach ($server in $servers) {
             $vpnIp6 = ''
             # An IPv6 request is needed only when IPv6 existed at baseline and
             # IPv4 cannot provide a comparable result or did not change.
-            $needIpv6Probe = $baselineIPv6 -and (-not $baselineIPv4 -or -not $vpnIp4 -or $baselineIPv4 -eq $vpnIp4)
+            $needIpv6Probe = $baselineIPv6 -and ($LeakCheck -or -not $baselineIPv4 -or -not $vpnIp4 -or $baselineIPv4 -eq $vpnIp4)
             if ($needIpv6Probe) {
                 $vpnIp6 = Get-PublicIpRobust -CurlPath $curlPath -AddressFamily IPv6
             }
@@ -4586,6 +5077,20 @@ foreach ($server in $servers) {
                 $record.RouteVerificationFamily = 'IPv6'
                 $record.VPNPublicIP = $vpnIp6
                 $record.PublicIPChanged = $record.IPv6Changed
+            }
+
+            Initialize-IpQualityFields -Record $record | Out-Null
+            if ([string]::IsNullOrWhiteSpace([string]$record.ExitIp) -and
+                -not [string]::IsNullOrWhiteSpace([string]$record.VPNPublicIP)) {
+                $record.ExitIp = [string]$record.VPNPublicIP
+            }
+            if ($LeakCheck) {
+                $record.Ipv6LeakStatus = if (-not $baselineIPv6) { 'NO_BASELINE_IPV6' }
+                    elseif (-not $vpnIp6) { 'UNKNOWN' }
+                    elseif ($baselineIPv6 -eq $vpnIp6) { 'IPV6_LEAK' }
+                    else { 'IPV6_CHANGED' }
+                $record.DnsLeakStatus = Get-DnsLeakStatus -BaselineDnsServers @($baselineDnsServers) `
+                    -TunnelDnsServers @(Get-CurrentDnsServers)
             }
 
             # Measure latency through the live VPN tunnel. The source PING was
@@ -4690,6 +5195,23 @@ Write-Progress -Activity 'Testing free SSTP servers' -Completed
 # required for a "confirmed working" server, while measured tunnel latency is
 # used as the second criterion (with TcpConnectMs as its fallback).
 Add-SelectionScores -Records @($results) -RankMode $RankMode | Out-Null
+foreach ($resultRecord in $results) { Initialize-IpQualityFields -Record $resultRecord | Out-Null }
+
+$confirmedForQuality = @($results | Where-Object { $_.Status -eq 'WORKING_TUNNEL_AND_INTERNET' } |
+    Sort-Object -Property @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true } -Stable)
+$doIpQualityCheck = [bool]$IpQualityCheck
+if (-not $doIpQualityCheck -and $PromptIpQuality -and $confirmedForQuality.Count -gt 0) {
+    Write-Host "`nOptional exit-IP quality check: this sends each confirmed server's exit IP (not your real IP) to the $IpQualityProvider reputation provider." -ForegroundColor Cyan
+    $qualityAnswer = ([string](Read-Host 'Check exit-IP quality for the confirmed servers? [y/N]')).Trim()
+    $doIpQualityCheck = ($qualityAnswer -ieq 'y' -or $qualityAnswer -ieq 'yes')
+}
+if ($doIpQualityCheck -and $confirmedForQuality.Count -gt 0) {
+    Write-Host ("Checking exit-IP quality for up to {0} confirmed server(s) via {1}..." -f $IpQualityTopN, $IpQualityProvider) -ForegroundColor Cyan
+    $qualityChecked = Invoke-IpQualityChecks -Records $confirmedForQuality -Provider $IpQualityProvider `
+        -TopN $IpQualityTopN -CacheHours $IpQualityCacheHours
+    Write-Host ("Exit-IP quality checked for {0} server(s). A high purity score does not make a free VPN operator trustworthy." -f $qualityChecked) -ForegroundColor DarkGray
+    Add-SelectionScores -Records @($results) -RankMode $RankMode | Out-Null
+}
 
 if ([string]::IsNullOrWhiteSpace($OutputCsv)) {
     $OutputCsv = Join-Path $PSScriptRoot ("sstp_test_results_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
@@ -4698,21 +5220,59 @@ $OutputCsv = [System.IO.Path]::GetFullPath($OutputCsv)
 # Keep the CSV itself in the same useful order as before:
 # DownloadMbps descending, with rows that have no download value last.
 # -Stable preserves test order for equal speeds.
+# Project the explicit schema so Add-Member -Force cannot move earlier
+# columns: the 43 v16.5.1 columns stay first, then the 18 v16.8.0 columns.
+$resultCsvColumns = @(
+    'Country', 'Source', 'Server', 'Host', 'Port', 'PingMs', 'VPNServerAddress',
+    'WindowsStoredServerAddress', 'ProfilePortVerified', 'TcpReachable',
+    'TcpConnectMs', 'TcpProbeError', 'VPNLatencyMs', 'VPNLatencyMethod',
+    'VPNLatencySamples', 'VPNLatencyMin', 'VPNLatencyMax', 'VPNLatencyError',
+    'VPNConnected', 'VPNConnectSeconds', 'BaselineIPv4', 'VPNIPv4', 'IPv4Changed',
+    'BaselineIPv6', 'VPNIPv6', 'IPv6Changed', 'RouteVerificationFamily',
+    'VPNPublicIP', 'PublicIPChanged', 'DownloadMbps', 'DownloadMB',
+    'DownloadSeconds', 'DownloadComplete', 'DownloadSamples', 'DownloadMinMbps',
+    'DownloadMaxMbps', 'DownloadError', 'Status', 'Error', 'MeasuredLatencyMs',
+    'SpeedScore', 'LatencyScore', 'SelectionScore',
+    'ExitIp', 'IpQualityStatus', 'PurityScore', 'PurityGrade', 'IpCountry',
+    'IpAsn', 'IpOrg', 'IpNetworkType', 'IpIsProxy', 'IpIsVpn', 'IpIsTor',
+    'IpIsHosting', 'IpFraudScore', 'IpQualityProvider', 'IpQualityEvidence',
+    'IpQualityCheckedAt', 'Ipv6LeakStatus', 'DnsLeakStatus'
+)
 $results |
     Sort-Object -Property @{
         Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }
         Descending = $true
     } -Stable |
+    Select-Object $resultCsvColumns |
     Export-Csv -Path $OutputCsv -NoTypeInformation -Encoding utf8
 
 # The console confirmation table and the profiles added to Windows are ordered
 # by measured download speed, fastest first, so the post-results count prompt
 # matches exactly what the user sees. SelectionScore remains available as a
 # column and in the CSV for -RankMode comparisons.
-$confirmed = @($results | Where-Object { $_.Status -eq 'WORKING_TUNNEL_AND_INTERNET' } | Sort-Object -Property @(
-    @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true },
-    @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true }
-) -Stable)
+$confirmedSort = if ($RankMode -in @('Clean', 'BalancedClean')) {
+    @(
+        @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true },
+        @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true }
+    )
+} else {
+    @(
+        @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true },
+        @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true }
+    )
+}
+$confirmed = @($results | Where-Object { $_.Status -eq 'WORKING_TUNNEL_AND_INTERNET' } |
+    Sort-Object -Property $confirmedSort -Stable)
+$installableConfirmed = $confirmed
+if ($MinPurityScore -gt 0) {
+    $belowPurity = @($confirmed | Where-Object { $null -eq $_.PurityScore -or [double]$_.PurityScore -lt $MinPurityScore })
+    if ($belowPurity.Count -gt 0) {
+        Write-Host ("MinPurityScore {0}: {1} confirmed server(s) are below the threshold or unchecked and will not be installed." -f $MinPurityScore, $belowPurity.Count) -ForegroundColor Yellow
+    }
+    # Only the new-server installation list is filtered. The confirmed
+    # table, console total, and results CSV still show every confirmed server.
+    $installableConfirmed = @($confirmed | Where-Object { $null -ne $_.PurityScore -and [double]$_.PurityScore -ge $MinPurityScore })
+}
 $connectedUnverified = @($results | Where-Object { $_.Status -in @('CONNECTED_ROUTE_UNCONFIRMED', 'CONNECTED_IP_UNKNOWN') } | Sort-Object -Property @(
     @{ Expression = { if ($null -ne $_.SelectionScore) { [double]$_.SelectionScore } else { -1.0 } }; Descending = $true },
     @{ Expression = { if ($null -ne $_.DownloadMbps) { [double]$_.DownloadMbps } else { [double]::MinValue } }; Descending = $true }
@@ -4721,11 +5281,34 @@ $connectedNoDownload = @($results | Where-Object { $_.Status -eq 'CONNECTED_NO_D
 $rasLocalErrors = @($results | Where-Object { $_.Status -eq 'LOCAL_RAS_ERROR_633_AFTER_RETRY' })
 $networkTimeouts = @($results | Where-Object { $_.Status -in @('NETWORK_CONNECT_TIMEOUT', 'SSTP_RAS_TIMEOUT_638') })
 
-Write-Host ("`nRanking mode: {0} (source PING only shortlisted; SelectionScore uses measured VPN latency + measured download speed; the confirmed table and installed profiles use download speed descending)." -f $RankMode) -ForegroundColor Cyan
+$includeQualityColumns = [bool]$doIpQualityCheck -or $RankMode -in @('Clean', 'BalancedClean')
+$qualityConsoleColumns = @(
+    'ExitIp', 'IpQualityStatus', 'PurityScore', 'PurityGrade', 'IpQualityProvider',
+    'IpNetworkType', 'IpIsProxy', 'IpIsVpn', 'IpIsTor', 'IpIsHosting'
+)
+$leakConsoleColumns = @('Ipv6LeakStatus', 'DnsLeakStatus')
+if ($RankMode -in @('Clean', 'BalancedClean')) {
+    $cleanFormula = if ($RankMode -eq 'Clean') { 'exit-IP purity only' } else { '50% download speed, 20% latency, and 30% purity' }
+    Write-Host ("`nRanking mode: {0} (source PING only shortlisted; SelectionScore uses {1}; the confirmed table and installed profiles use SelectionScore descending)." -f $RankMode, $cleanFormula) -ForegroundColor Cyan
+} else {
+    Write-Host ("`nRanking mode: {0} (source PING only shortlisted; SelectionScore uses measured VPN latency + measured download speed; the confirmed table and installed profiles use download speed descending)." -f $RankMode) -ForegroundColor Cyan
+}
 
-Write-Host "`n===== CONFIRMED WORKING SERVERS (SORTED BY DOWNLOAD SPEED, FASTEST FIRST) =====" -ForegroundColor Green
+$confirmedHeading = if ($RankMode -in @('Clean', 'BalancedClean')) {
+    '===== CONFIRMED WORKING SERVERS (SORTED BY SELECTION SCORE, HIGHEST FIRST) ====='
+} else {
+    '===== CONFIRMED WORKING SERVERS (SORTED BY DOWNLOAD SPEED, FASTEST FIRST) ====='
+}
+$confirmedTableColumns = @(
+    'Country', 'Source', 'Server', 'Port', 'PingMs', 'VPNLatencyMs', 'VPNLatencyMethod',
+    'TcpConnectMs', 'DownloadMbps', 'DownloadSamples', 'DownloadComplete', 'SpeedScore',
+    'LatencyScore', 'SelectionScore', 'VPNConnectSeconds', 'VPNPublicIP'
+)
+if ($includeQualityColumns) { $confirmedTableColumns += $qualityConsoleColumns }
+if ($LeakCheck) { $confirmedTableColumns += $leakConsoleColumns }
+Write-Host ("`n{0}" -f $confirmedHeading) -ForegroundColor Green
 if ($confirmed.Count -gt 0) {
-    $confirmed | Select-Object Country, Source, Server, Port, PingMs, VPNLatencyMs, VPNLatencyMethod, TcpConnectMs, DownloadMbps, DownloadSamples, DownloadComplete, SpeedScore, LatencyScore, SelectionScore, VPNConnectSeconds, VPNPublicIP | Format-Table -AutoSize
+    $confirmed | Select-Object $confirmedTableColumns | Format-Table -AutoSize
 } else {
     Write-Host 'No server passed all checks (VPN connection + download + changed public IP).' -ForegroundColor Yellow
 }
@@ -4762,13 +5345,30 @@ Write-Host 'Speed and latency are observed during this test, not guaranteed long
 # -1 is the interactive mode used by the normal launchers: show the download
 # results again, fastest first, and only then ask for the save count.
 if ($AddBestVpnCount -eq -1) {
-    if ($confirmed.Count -eq 0) {
-        Write-Host "`nNo confirmed working server is available, so no VPN profile can be added." -ForegroundColor Yellow
+    if ($installableConfirmed.Count -eq 0) {
+        if ($confirmed.Count -gt 0) {
+            Write-Host ("`nNo confirmed server meets -MinPurityScore {0}, so no VPN profile can be added." -f $MinPurityScore) -ForegroundColor Yellow
+        } else {
+            Write-Host "`nNo confirmed working server is available, so no VPN profile can be added." -ForegroundColor Yellow
+        }
         $AddBestVpnCount = 0
     } else {
-        $defaultAddCount = [Math]::Min(3, $confirmed.Count)
-        Write-Host "`n================ FASTEST CONFIRMED SERVERS ================" -ForegroundColor Cyan
-        $confirmed | Select-Object Country, Source, Server, Port, DownloadMbps, VPNLatencyMs, VPNLatencyMethod, DownloadComplete, SelectionScore | Format-Table -AutoSize | Out-Host
+        $defaultAddCount = [Math]::Min(3, $installableConfirmed.Count)
+        $fastestHeading = if ($RankMode -in @('Clean', 'BalancedClean')) {
+            '================ TOP CONFIRMED SERVERS (BY SELECTION SCORE) ================'
+        } else {
+            '================ FASTEST CONFIRMED SERVERS ================'
+        }
+        Write-Host ("`n{0}" -f $fastestHeading) -ForegroundColor Cyan
+        $promptTableColumns = @(
+            'Country', 'Source', 'Server', 'Port', 'DownloadMbps', 'VPNLatencyMs',
+            'VPNLatencyMethod', 'DownloadComplete', 'SelectionScore'
+        )
+        if ($includeQualityColumns) {
+            $promptTableColumns += @('ExitIp', 'PurityScore', 'PurityGrade', 'IpQualityProvider', 'IpNetworkType', 'IpIsProxy', 'IpIsVpn', 'IpIsTor', 'IpIsHosting')
+        }
+        if ($LeakCheck) { $promptTableColumns += $leakConsoleColumns }
+        $installableConfirmed | Select-Object $promptTableColumns | Format-Table -AutoSize | Out-Host
         Write-Host ("Choose how many of these servers to add to Windows VPN. Press Enter for {0}, or type 0-20 (0 = add nothing)." -f $defaultAddCount) -ForegroundColor Cyan
         $addCountText = ([string](Read-Host 'Number of top servers to add')).Trim()
         $parsedAddCount = 0
@@ -4780,8 +5380,12 @@ if ($AddBestVpnCount -eq -1) {
             Write-Warning ("Invalid count '{0}'. Using the default {1}." -f $addCountText, $defaultAddCount)
             $AddBestVpnCount = $defaultAddCount
         }
-        if ($AddBestVpnCount -gt $confirmed.Count) {
-            Write-Host ("Only {0} confirmed server(s) are available; all of them will be considered." -f $confirmed.Count) -ForegroundColor Yellow
+        if ($AddBestVpnCount -gt $installableConfirmed.Count) {
+            if ($MinPurityScore -gt 0) {
+                Write-Host ("Only {0} confirmed server(s) meet -MinPurityScore {1}; all of them will be considered." -f $installableConfirmed.Count, $MinPurityScore) -ForegroundColor Yellow
+            } else {
+                Write-Host ("Only {0} confirmed server(s) are available; all of them will be considered." -f $installableConfirmed.Count) -ForegroundColor Yellow
+            }
         }
         if ($AddBestVpnCount -eq 0) {
             Write-Host 'No VPN profiles will be added. The results remain in the CSV report.' -ForegroundColor Yellow
@@ -4795,7 +5399,7 @@ if ($AddBestVpnCount -gt 0) {
 
     $topServers = @()
     $seenEndpoints = @{}
-    foreach ($srv in $confirmed) {
+    foreach ($srv in $installableConfirmed) {
         if ($topServers.Count -ge $AddBestVpnCount) { break }
         $hostKey = ([string]$srv.Host).Trim().TrimEnd('.').ToLowerInvariant()
         $portKey = 443
@@ -4808,7 +5412,11 @@ if ($AddBestVpnCount -gt 0) {
     }
 
     if ($topServers.Count -eq 0) {
-        Write-Warning 'No confirmed working server was found. Nothing was added to the Windows VPN list.'
+        if ($confirmed.Count -gt 0 -and $installableConfirmed.Count -eq 0) {
+            Write-Warning ("No confirmed server meets -MinPurityScore {0}. Nothing was added to the Windows VPN list." -f $MinPurityScore)
+        } else {
+            Write-Warning 'No confirmed working server was found. Nothing was added to the Windows VPN list.'
+        }
     } else {
         $addedNames = @()
         $skippedExisting = @()

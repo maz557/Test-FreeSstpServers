@@ -1,0 +1,182 @@
+<Window x:Class="TestFreeSstpServers.Gui.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Test-FreeSstpServers" Width="1320" Height="820"
+        MinWidth="980" MinHeight="620">
+    <DockPanel>
+        <!-- Header -->
+        <Grid DockPanel.Dock="Top" Margin="10,8,10,0">
+            <TextBlock x:Name="TitleText" FontSize="18" FontWeight="Bold"
+                       Text="Test-FreeSstpServers" VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Status bar -->
+        <StatusBar DockPanel.Dock="Bottom">
+            <StatusBarItem><TextBlock x:Name="StatusText" Text="Ready" /></StatusBarItem>
+        </StatusBar>
+
+        <Grid Margin="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="330" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: actions + settings -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Tag="Actions" Text="Actions" FontWeight="Bold" Margin="0,0,0,4" />
+                    <Button x:Name="TestNewButton" Tag="TestNew" Content="Test new servers"
+                            Click="TestNewButton_Click" />
+                    <Button x:Name="VerifyButton" Tag="VerifyExisting" Content="Verify existing profiles"
+                            Click="VerifyButton_Click" />
+                    <Button x:Name="ReportOnlyButton" Tag="ReportOnly" Content="Report only (never deletes)"
+                            Click="ReportOnlyButton_Click" />
+                    <Button x:Name="ListButton" Tag="ListExisting" Content="List existing profiles"
+                            Click="ListButton_Click" />
+                    <Button x:Name="CancelButton" Tag="Cancel" Content="Cancel running test"
+                            IsEnabled="False" Click="CancelButton_Click" />
+
+                    <Separator Margin="0,6" />
+                    <TextBlock Tag="Settings" Text="Settings" FontWeight="Bold" Margin="0,0,0,4" />
+
+                    <TextBlock Tag="Source" Text="Server list source" />
+                    <ComboBox x:Name="SourceCombo">
+                        <ComboBoxItem Content="Clipboard" Tag="Clipboard" />
+                        <ComboBoxItem Content="Primary + VPN Gate" Tag="Primary" />
+                        <ComboBoxItem Content="VPN Gate only" Tag="VpnGateOnly" />
+                        <ComboBoxItem Content="Final fallback list only" Tag="FinalFallbackOnly" />
+                    </ComboBox>
+
+                    <TextBlock Tag="PortMode" Text="Port mode" />
+                    <ComboBox x:Name="PortCombo">
+                        <ComboBoxItem Content="All" Tag="All" />
+                        <ComboBoxItem Content="443" Tag="443" />
+                        <ComboBoxItem Content="Non443" Tag="Non443" />
+                    </ComboBox>
+
+                    <TextBlock Tag="MaxServers" Text="Max servers to test (0 = all)" />
+                    <TextBox x:Name="MaxServersBox" />
+
+                    <TextBlock Tag="RankMode" Text="Rank mode" />
+                    <ComboBox x:Name="RankCombo">
+                        <ComboBoxItem Content="Speed" Tag="Speed" />
+                        <ComboBoxItem Content="Balanced" Tag="Balanced" />
+                        <ComboBoxItem Content="Latency" Tag="Latency" />
+                        <ComboBoxItem Content="Clean" Tag="Clean" />
+                        <ComboBoxItem Content="BalancedClean" Tag="BalancedClean" />
+                    </ComboBox>
+
+                    <TextBlock Tag="SaveCount" Text="Save best N profiles (0-20)" />
+                    <TextBox x:Name="SaveCountBox" />
+
+                    <CheckBox x:Name="IpQualityCheckBox" Tag="IpQuality"
+                              Content="Check exit-IP quality (optional)" />
+                    <TextBlock x:Name="IpQualityNote" TextWrapping="Wrap" FontSize="11"
+                               Foreground="Gray" Margin="18,0,0,6"
+                               Text="Sends each confirmed server's exit IP (not your real IP) to the selected reputation provider." />
+
+                    <TextBlock Tag="Provider" Text="IP quality provider" />
+                    <ComboBox x:Name="ProviderCombo">
+                        <ComboBoxItem Content="Basic (no key)" Tag="Basic" />
+                        <ComboBoxItem Content="IPQualityScore (your key)" Tag="IPQS" />
+                    </ComboBox>
+
+                    <TextBlock Tag="ApiKey" Text="IPQS API key (stored encrypted with DPAPI)" />
+                    <PasswordBox x:Name="ApiKeyBox" Margin="0,0,0,6" />
+
+                    <CheckBox x:Name="LeakCheckBox" Tag="LeakCheck"
+                              Content="Check IPv6 / DNS leak while connected" />
+
+                    <Expander x:Name="AdvancedExpander" Tag="Advanced" Header="Advanced" Margin="0,6,0,0">
+                        <StackPanel Margin="0,6,0,0">
+                            <TextBlock Tag="ScriptPath" Text="Script path" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ScriptPathBox" Grid.Column="0" />
+                                <Button Grid.Column="1" Content="..." Margin="4,0,0,6"
+                                        Click="BrowseScript_Click" />
+                            </Grid>
+
+                            <TextBlock Tag="PwshPath" Text="PowerShell 7 path (pwsh.exe)" />
+                            <TextBox x:Name="PwshPathBox" />
+
+                            <TextBlock Tag="IpQualityTopN" Text="IP quality: check top N confirmed" />
+                            <TextBox x:Name="IpQualityTopNBox" />
+
+                            <TextBlock Tag="MinPurity" Text="Minimum purity score (0 = no filter)" />
+                            <TextBox x:Name="MinPurityBox" />
+
+                            <TextBlock Tag="SpeedSamples" Text="Speed samples per server (1-5)" />
+                            <TextBox x:Name="SpeedSamplesBox" />
+
+                            <TextBlock Tag="ConnectTimeout" Text="Connect timeout seconds" />
+                            <TextBox x:Name="ConnectTimeoutBox" />
+
+                            <TextBlock Tag="ExtraArgs" Text="Extra script arguments" />
+                            <TextBox x:Name="ExtraArgsBox" />
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Right: results + detail + log -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="3*" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="2*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DataGrid x:Name="ResultsGrid" Grid.Column="0"
+                              AutoGenerateColumns="False" IsReadOnly="False"
+                              CanUserSortColumns="True" SelectionMode="Single"
+                              SelectionChanged="ResultsGrid_SelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridCheckBoxColumn Header="✓" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="34" />
+                            <DataGridTextColumn Header="Host" Binding="{Binding Host}" Width="170" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Country" Binding="{Binding Country}" Width="80" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="130" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Download Mbps" Binding="{Binding DownloadMbps, StringFormat={}{0:0.0}}" Width="105" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Latency ms" Binding="{Binding VPNLatencyMs, StringFormat={}{0:0}}" Width="85" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Exit IP" Binding="{Binding VPNPublicIP}" Width="120" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Purity" Binding="{Binding PurityScore, StringFormat={}{0:0}}" Width="60" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Grade" Binding="{Binding PurityGrade}" Width="55" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Network" Binding="{Binding IpNetworkType}" Width="95" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Flags" Binding="{Binding Flags}" Width="120" IsReadOnly="True" />
+                            <DataGridTextColumn Header="IPv6 leak" Binding="{Binding Ipv6LeakStatus}" Width="90" IsReadOnly="True" />
+                            <DataGridTextColumn Header="DNS leak" Binding="{Binding DnsLeakStatus}" Width="90" IsReadOnly="True" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <DockPanel Grid.Column="2">
+                        <TextBlock DockPanel.Dock="Top" Tag="Details" Text="Details"
+                                   FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBox x:Name="DetailBox" IsReadOnly="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontFamily="Consolas" FontSize="11" />
+                    </DockPanel>
+                </Grid>
+
+                <DockPanel Grid.Row="2">
+                    <TextBlock DockPanel.Dock="Top" Tag="Log" Text="Log"
+                               FontWeight="Bold" Margin="0,0,0,4" />
+                    <TextBox x:Name="LogBox" IsReadOnly="True" TextWrapping="NoWrap"
+                             VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Auto"
+                             FontFamily="Consolas" FontSize="11" />
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,5 +1,5 @@
 @echo off
-rem v16.5.0 launcher: normal server test (v16 engine) using the clipboard list.
+rem v16.8.0 launcher: normal server test (v16 engine) using the clipboard list.
 rem Plain host lists such as Delta-Kronecker sstp_hosts.txt are supported.
 rem After the test, the script shows the download results (fastest first) and
 rem asks how many top confirmed servers to add (Enter = 3, 0-20; 0 adds none).
@@ -16,6 +16,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers_v16_1.ps1" -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount -1
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-FreeSstpServers_v16_1.ps1" -UseClipboard -PortMode Non443 -MaxServers 30 -AddBestVpnCount -1 -PromptIpQuality
 echo.
 pause

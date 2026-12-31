@@ -1,0 +1,495 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Principal;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace TestFreeSstpServers.Gui;
+
+public partial class MainWindow : Window
+{
+    private enum GuiAction { TestNew, VerifyExisting, ReportOnly, ListExisting }
+
+    private readonly GuiSettings _settings;
+    private readonly ObservableCollection<ResultRow> _results = new();
+    private Process? _process;
+    private DateTime _runStartedAt;
+    private GuiAction _currentAction;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _settings = SettingsStore.Load();
+        ResultsGrid.ItemsSource = _results;
+        LoadSettingsIntoUi();
+        Closing += (_, _) => SaveSettingsFromUi();
+    }
+
+    // ---------- settings ----------
+
+    private void LoadSettingsIntoUi()
+    {
+        SelectCombo(SourceCombo, _settings.Source);
+        SelectCombo(PortCombo, _settings.PortMode);
+        SelectCombo(RankCombo, _settings.RankMode);
+        SelectCombo(ProviderCombo, _settings.IpQualityProvider);
+        MaxServersBox.Text = _settings.MaxServers.ToString();
+        SaveCountBox.Text = _settings.SaveCount.ToString();
+        IpQualityCheckBox.IsChecked = _settings.IpQualityCheck;
+        LeakCheckBox.IsChecked = _settings.LeakCheck;
+        ScriptPathBox.Text = _settings.ScriptPath.Length > 0
+            ? _settings.ScriptPath : DiscoverScript() ?? "";
+        PwshPathBox.Text = _settings.PwshPath.Length > 0
+            ? _settings.PwshPath : DiscoverPwsh() ?? "pwsh.exe";
+        IpQualityTopNBox.Text = _settings.IpQualityTopN.ToString();
+        MinPurityBox.Text = _settings.MinPurityScore.ToString();
+        SpeedSamplesBox.Text = _settings.SpeedSamples.ToString();
+        ConnectTimeoutBox.Text = _settings.ConnectTimeoutSec.ToString();
+        ExtraArgsBox.Text = _settings.ExtraArguments;
+        ApiKeyBox.Password = SettingsStore.LoadApiKey();
+    }
+
+    private void SaveSettingsFromUi()
+    {
+        _settings.Source = ComboTag(SourceCombo);
+        _settings.PortMode = ComboTag(PortCombo);
+        _settings.RankMode = ComboTag(RankCombo);
+        _settings.IpQualityProvider = ComboTag(ProviderCombo);
+        _settings.MaxServers = ParseInt(MaxServersBox.Text, 30);
+        _settings.SaveCount = Math.Clamp(ParseInt(SaveCountBox.Text, 3), 0, 20);
+        _settings.IpQualityCheck = IpQualityCheckBox.IsChecked == true;
+        _settings.LeakCheck = LeakCheckBox.IsChecked == true;
+        _settings.ScriptPath = ScriptPathBox.Text.Trim();
+        _settings.PwshPath = PwshPathBox.Text.Trim();
+        _settings.IpQualityTopN = Math.Max(1, ParseInt(IpQualityTopNBox.Text, 10));
+        _settings.MinPurityScore = Math.Clamp(ParseInt(MinPurityBox.Text, 0), 0, 100);
+        _settings.SpeedSamples = Math.Clamp(ParseInt(SpeedSamplesBox.Text, 1), 1, 5);
+        _settings.ConnectTimeoutSec = Math.Clamp(ParseInt(ConnectTimeoutBox.Text, 150), 10, 300);
+        _settings.ExtraArguments = ExtraArgsBox.Text.Trim();
+        SettingsStore.Save(_settings);
+        SettingsStore.SaveApiKey(ApiKeyBox.Password);
+    }
+
+    // ---------- discovery ----------
+
+    private static string? DiscoverScript()
+    {
+        var roots = new[]
+        {
+            AppContext.BaseDirectory,
+            Directory.GetCurrentDirectory(),
+            Path.Combine(AppContext.BaseDirectory, ".."),
+            Path.Combine(AppContext.BaseDirectory, "..", ".."),
+        };
+        foreach (var root in roots)
+        {
+            try
+            {
+                var dir = Path.GetFullPath(root);
+                if (!Directory.Exists(dir)) continue;
+                var exact = Path.Combine(dir, "Test-FreeSstpServers_v16_1.ps1");
+                if (File.Exists(exact)) return exact;
+                var any = Directory.GetFiles(dir, "Test-FreeSstpServers*.ps1")
+                    .OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+                if (any != null) return any;
+            }
+            catch { /* keep searching */ }
+        }
+        return null;
+    }
+
+    private static string? DiscoverPwsh()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "PowerShell", "7", "pwsh.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "PowerShell", "7", "pwsh.exe"),
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private void BrowseScript_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "PowerShell script (*.ps1)|*.ps1|All files (*.*)|*.*",
+            Title = "Select Test-FreeSstpServers script",
+        };
+        if (dialog.ShowDialog(this) == true) ScriptPathBox.Text = dialog.FileName;
+    }
+
+    // ---------- actions ----------
+
+    private void TestNewButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.TestNew);
+    private void VerifyButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.VerifyExisting);
+    private void ReportOnlyButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.ReportOnly);
+    private void ListButton_Click(object sender, RoutedEventArgs e) => _ = RunAsync(GuiAction.ListExisting);
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_process is { HasExited: false })
+            {
+                AppendLog("Cancelling: terminating the script process tree. " +
+                          "Verify no temporary VPN profile remains connected.");
+                _process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) { AppendLog("Cancel failed: " + ex.Message); }
+    }
+
+    private List<string> BuildArguments(GuiAction action)
+    {
+        var args = new List<string>();
+        switch (action)
+        {
+            case GuiAction.TestNew:
+                switch (_settings.Source)
+                {
+                    case "Clipboard": args.Add("-UseClipboard"); break;
+                    case "VpnGateOnly": args.Add("-ExtraSourceOnly"); break;
+                    case "FinalFallbackOnly": args.Add("-FinalFallbackOnly"); break;
+                }
+                args.AddRange(new[]
+                {
+                    "-PortMode", _settings.PortMode,
+                    "-MaxServers", _settings.MaxServers.ToString(),
+                    "-RankMode", _settings.RankMode,
+                    "-AddBestVpnCount", _settings.SaveCount.ToString(),
+                    "-SpeedSamples", _settings.SpeedSamples.ToString(),
+                    "-ConnectTimeoutSec", _settings.ConnectTimeoutSec.ToString(),
+                });
+                break;
+            case GuiAction.VerifyExisting:
+                args.AddRange(new[] { "-VerifyExisting", "-KeepBestExisting" });
+                break;
+            case GuiAction.ReportOnly:
+                args.AddRange(new[] { "-VerifyExisting", "-ReportOnly" });
+                break;
+            case GuiAction.ListExisting:
+                args.Add("-ListExisting");
+                break;
+        }
+
+        if (action != GuiAction.ListExisting)
+        {
+            if (_settings.IpQualityCheck)
+            {
+                args.AddRange(new[]
+                {
+                    "-IpQualityCheck",
+                    "-IpQualityProvider", _settings.IpQualityProvider,
+                    "-IpQualityTopN", _settings.IpQualityTopN.ToString(),
+                    "-MinPurityScore", _settings.MinPurityScore.ToString(),
+                });
+            }
+            if (_settings.LeakCheck) args.Add("-LeakCheck");
+        }
+        return args;
+    }
+
+    private async Task RunAsync(GuiAction action)
+    {
+        if (_process is { HasExited: false })
+        {
+            MessageBox.Show(this, "A test is already running.", "Test-FreeSstpServers");
+            return;
+        }
+        SaveSettingsFromUi();
+
+        var script = ScriptPathBox.Text.Trim();
+        if (!File.Exists(script))
+        {
+            MessageBox.Show(this,
+                "Script not found. Set its path under Advanced.\n" + script,
+                "Test-FreeSstpServers", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (action != GuiAction.ListExisting && !IsAdministrator())
+        {
+            if (!OfferElevation()) return;
+        }
+        // Deletion safety: the GUI never answers the script's confirmation.
+        // Removal workflows run in a visible console where the user reads the
+        // summary and types YES themselves; a typed-YES dialog here is only
+        // an additional explicit gate before that console opens.
+        if (action == GuiAction.VerifyExisting && !ConfirmRemovalWorkflow())
+            return;
+
+        _currentAction = action;
+        _runStartedAt = DateTime.Now;
+        SetRunning(true);
+        var args = BuildArguments(action);
+        var extra = _settings.ExtraArguments;
+        AppendLog($"> {Path.GetFileName(script)} {string.Join(' ', args)}" +
+                  (extra.Length > 0 ? " [extra arguments]" : ""));
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = PwshPathBox.Text.Trim().Length > 0 ? PwshPathBox.Text.Trim() : "pwsh.exe",
+            WorkingDirectory = Path.GetDirectoryName(script) ?? AppContext.BaseDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(script);
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in SplitArguments(extra)) psi.ArgumentList.Add(a);
+
+        if (_settings.IpQualityCheck && _settings.IpQualityProvider == "IPQS")
+        {
+            var key = ApiKeyBox.Password.Trim();
+            if (key.Length == 0)
+            {
+                AppendLog("IPQS selected but no API key entered; the script may report INCONCLUSIVE.");
+            }
+            else
+            {
+                // Key travels via environment only: never on the command line,
+                // never in the log, never in CSV.
+                psi.Environment["SSTP_IPQS_API_KEY"] = key;
+            }
+        }
+
+        try
+        {
+            if (action == GuiAction.VerifyExisting)
+            {
+                // Visible console: the script's own summary + typed YES stay
+                // fully in the user's hands. Output is not redirected.
+                // UseShellExecute stays false so the SSTP_IPQS_API_KEY
+                // environment variable reaches the child process.
+                psi.CreateNoWindow = false;
+                psi.RedirectStandardOutput = false;
+                psi.RedirectStandardError = false;
+                psi.StandardOutputEncoding = $null;
+                psi.StandardErrorEncoding = $null;
+                AppendLog("Removal-capable workflow runs in a separate console window. " +
+                          "Nothing is deleted unless you type YES there.");
+            }
+
+            _process = Process.Start(psi)
+                       ?? throw new InvalidOperationException("Could not start PowerShell.");
+            TaskCompletionSource<bool>? stdoutDone = null;
+            TaskCompletionSource<bool>? stderrDone = null;
+            if (action != GuiAction.VerifyExisting)
+            {
+                stdoutDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                stderrDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var outDone = stdoutDone;
+                var errDone = stderrDone;
+                _process.OutputDataReceived += (_, e) =>
+                {
+                    if (e.Data == null) outDone.TrySetResult(true); else AppendLog(e.Data);
+                };
+                _process.ErrorDataReceived += (_, e) =>
+                {
+                    if (e.Data == null) errDone.TrySetResult(true); else AppendLog(e.Data);
+                };
+                _process.BeginOutputReadLine();
+                _process.BeginErrorReadLine();
+            }
+            await _process.WaitForExitAsync();
+            if (stdoutDone != null && stderrDone != null)
+            {
+                // Drain all redirected output before logging the exit code.
+                await Task.WhenAll(stdoutDone.Task, stderrDone.Task);
+            }
+            AppendLog($"Process exited with code {_process.ExitCode}.");
+            LoadNewestResults(action);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Failed to run: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "Test-FreeSstpServers",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            _process?.Dispose();
+            _process = null;
+            SetRunning(false);
+        }
+    }
+
+    private bool ConfirmRemovalWorkflow()
+    {
+        var box = new TextBox { Margin = new Thickness(0, 8, 0, 8) };
+        var dialog = new Window
+        {
+            Title = "Confirm removal-capable workflow",
+            Owner = this,
+            Width = 460,
+            Height = 230,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+        };
+        var panel = new StackPanel { Margin = new Thickness(14) };
+        panel.Children.Add(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Text = "This workflow can remove existing VPN profiles. It will open in a " +
+                   "console window; the script shows a summary and deletes nothing " +
+                   "unless you type YES there. The GUI never answers that prompt.\n\n" +
+                   "Type YES to open the console:",
+        });
+        panel.Children.Add(box);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "Open console", IsEnabled = false };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        box.TextChanged += (_, _) => ok.IsEnabled = box.Text == "YES";
+        ok.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        return dialog.ShowDialog() == true;
+    }
+
+    private static bool IsAdministrator()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private bool OfferElevation()
+    {
+        var answer = MessageBox.Show(this,
+            "This operation changes Windows VPN/RAS state and needs Administrator rights.\n\n" +
+            "Relaunch this GUI as Administrator?",
+            "Test-FreeSstpServers", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return false;
+        try
+        {
+            var exe = Environment.ProcessPath
+                      ?? throw new InvalidOperationException("Cannot locate GUI executable.");
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                UseShellExecute = true,
+                Verb = "runas",
+            });
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Elevation failed: " + ex.Message, "Test-FreeSstpServers",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        return false; // the elevated instance takes over
+    }
+
+    // ---------- results ----------
+
+    private void LoadNewestResults(GuiAction action)
+    {
+        var patterns = action switch
+        {
+            GuiAction.TestNew => new[] { "sstp_test_results_*.csv" },
+            GuiAction.ListExisting => new[] { "sstp_existing_profiles_*.csv" },
+            _ => new[] { "sstp_existing_profile_check_*.csv" },
+        };
+        var dirs = new[]
+        {
+            Path.GetDirectoryName(ScriptPathBox.Text.Trim()) ?? "",
+            Directory.GetCurrentDirectory(),
+        }.Where(d => d.Length > 0 && Directory.Exists(d)).Distinct();
+
+        var candidates = dirs
+            .SelectMany(d => patterns.SelectMany(p => Directory.GetFiles(d, p)))
+            .Select(f => new FileInfo(f))
+            .OrderByDescending(f => f.LastWriteTime)
+            .ToList();
+        var file = candidates.FirstOrDefault(f => f.LastWriteTime >= _runStartedAt.AddSeconds(-5))
+                   ?? candidates.FirstOrDefault();
+        if (file == null)
+        {
+            AppendLog("No results CSV found.");
+            return;
+        }
+        try
+        {
+            var rows = CsvParser.Parse(file.FullName).Select(CsvParser.ToResultRow).ToList();
+            _results.Clear();
+            foreach (var row in rows) _results.Add(row);
+            AppendLog($"Loaded {rows.Count} rows from {file.Name}.");
+            StatusText.Text = $"{rows.Count} rows - {file.Name}";
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Could not read results CSV: " + ex.Message);
+        }
+    }
+
+    private void ResultsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ResultsGrid.SelectedItem is not ResultRow row) return;
+        DetailBox.Text = string.Join(Environment.NewLine,
+            row.AllFields.Select(kv => $"{kv.Key}: {kv.Value}"));
+    }
+
+    // ---------- helpers ----------
+
+    private void SetRunning(bool running)
+    {
+        TestNewButton.IsEnabled = !running;
+        VerifyButton.IsEnabled = !running;
+        ReportOnlyButton.IsEnabled = !running;
+        ListButton.IsEnabled = !running;
+        CancelButton.IsEnabled = running;
+        if (running) StatusText.Text = "Running...";
+        else if (StatusText.Text == "Running...") StatusText.Text = "Ready";
+    }
+
+    private void AppendLog(string line)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            LogBox.AppendText(line + Environment.NewLine);
+            LogBox.ScrollToEnd();
+        });
+    }
+
+    private static void SelectCombo(ComboBox combo, string tag)
+    {
+        foreach (var item in combo.Items.OfType<ComboBoxItem>())
+            if ((string?)item.Tag == tag) { combo.SelectedItem = item; return; }
+        combo.SelectedIndex = 0;
+    }
+
+    private static string ComboTag(ComboBox combo) =>
+        (combo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+
+    private static int ParseInt(string text, int fallback) =>
+        int.TryParse(text.Trim(), out var v) ? v : fallback;
+
+    /// <summary>Splits user-typed extra arguments, honoring double quotes.</summary>
+    private static IEnumerable<string> SplitArguments(string text)
+    {
+        var current = new StringBuilder();
+        var inQuotes = false;
+        foreach (var c in text)
+        {
+            if (c == '"') inQuotes = !inQuotes;
+            else if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (current.Length > 0) { yield return current.ToString(); current.Clear(); }
+            }
+            else current.Append(c);
+        }
+        if (current.Length > 0) yield return current.ToString();
+    }
+}

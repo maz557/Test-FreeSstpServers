@@ -1,10 +1,18 @@
-# Test-FreeSstpServers v16.5.1
+# Test-FreeSstpServers v16.8.0
 
 > **Authorship.** I designed and tested this program; AI wrote the code under my direction. The behavior contract is documented in [the specification](docs/SPECIFICATION.md), and the [porting guide](docs/PORTING.md) plus the [AI porting prompt](docs/PORTING-PROMPT.md) explain how to reimplement it in other programming languages.
 
 A safety-first PowerShell tool for Windows that discovers free SSTP VPN servers, proves that they actually carry traffic, measures real tunnel latency and download speed, and installs the best working endpoints as Windows VPN profiles. It can also audit and clean up existing SSTP profiles without guessing.
 
-Version 16.5.1 keeps the v16.5.0 behavior and fixes the baseline phase when no public IP is readable. It now reads the baseline through several public-IP services, diagnoses the IPv4 default route, and can restore a missing physical route or remove a stale route owned by a dead virtual adapter (SoftEther, WARP, WireGuard, OpenVPN, sing-box, Amnezia, Hiddify, and similar). The repair is verified and rolled back when it does not restore the direct path. If a working non-RAS VPN is still active, the output names the adapter and route and asks you to disconnect it. The v16.5.0 save-count prompt and download-sorted order are unchanged.
+Version 16.8.0 is a combined release. It adds an optional exit-IP quality
+(purity) evaluation, optional IPv6/DNS leak checks, and an optional WPF
+graphical interface over the same engine. The IP-quality check is
+off by default: nothing is sent to a reputation provider unless you enable
+`-IpQualityCheck` (or answer yes to the launcher prompt), and only the VPN
+exit IP — never your real baseline IP — is sent. The v16.5.1 baseline
+diagnosis and route repair, the save-count prompt, and the download-sorted
+order are unchanged unless you opt into the new `Clean` / `BalancedClean`
+ranking modes.
 
 ---
 
@@ -38,8 +46,11 @@ Version 16.5.1 keeps the v16.5.0 behavior and fixes the baseline phase when no p
 - Creates a temporary per-user SSTP profile for each candidate and verifies that Windows stored the expected host and port before dialing.
 - Dials with `rasdial`, verifies that the public IP actually changed, measures ICMP/TCP latency through the tunnel, and measures download speed through the tunnel.
 - Reads the baseline through several public-IP services, diagnoses a missing or tunnel-owned IPv4 default route (including stale routes left by a Windows VPN profile), restores the direct path when possible, and rolls back unsuccessful route changes.
-- Ranks results with normalized speed and latency scores (`Speed`, `Balanced`, or `Latency`).
-- Shows the confirmed servers sorted by measured download speed, fastest first, then adds the top N to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook. The normal launchers ask for N after the results (Enter = 3, valid 0-20, 0 adds nothing).
+- Ranks results with normalized speed and latency scores (`Speed`, `Balanced`, or `Latency`), plus optional purity-aware modes (`Clean`, `BalancedClean`).
+- Optionally evaluates the exit-IP quality (purity) of confirmed servers before you choose which to keep: country, ASN, organization, network type, proxy/VPN/Tor/hosting flags, and a 0–100 purity score with grade and evidence. The `Basic` provider needs no key; the `IPQS` provider uses your own IPQualityScore API key from the `SSTP_IPQS_API_KEY` environment variable. Results are cached locally (`-IpQualityCacheHours`, default 24). A high purity score does **not** make a free VPN operator trustworthy.
+- Optionally checks for IPv6 and DNS leaks while each tunnel is connected (`-LeakCheck`). WebRTC leaks happen inside the browser and cannot be measured reliably from PowerShell.
+- Ships an optional WPF graphical interface (see `gui/`) over the same engine and safety rules; the command line and launchers keep working unchanged.
+- Shows the confirmed servers sorted by measured download speed, fastest first (or by `SelectionScore` in `Clean` / `BalancedClean` modes), then adds the top N to Windows as SSTP profiles named `<country> - <server host>` (non-443 endpoints keep a `-p<port>` suffix) and stores the username/password in the RAS phonebook. The normal launchers ask for N after the results (Enter = 3, valid 0-20, 0 adds nothing).
 - Inventories existing per-user and AllUser VPN profiles, including duplicate-name and split-tunneling detection.
 - Tests existing SSTP profiles with the same route, latency, and speed measurements, then produces an `ACCEPT` / `REJECT` / `INCONCLUSIVE` verdict.
 - Retries an existing-profile dial once with the configured username and password when Windows returns RAS 645/691/649 on the stored credentials, instead of ending the test before the speed measurement.
@@ -93,12 +104,12 @@ The repository also includes double-click launchers that request elevation autom
 
 | Launcher | What it does |
 |---|---|
-| `Run-Normal.cmd` | Clipboard list first (plain host lists supported); if it is unusable, tries the primary, VPN Gate, and final fallback sources in order; `Non443`, 30 servers; after the results, asks for the top count (Enter = 3, valid 0-20) |
+| `Run-Normal.cmd` | Clipboard list first (plain host lists supported); if it is unusable, tries the primary, VPN Gate, and final fallback sources in order; `Non443`, 30 servers; after the results, offers the optional exit-IP quality check (`-PromptIpQuality`), then asks for the top count (Enter = 3, valid 0-20) |
 | `Run-ListExisting.cmd` | Inventory only; no dial, no change |
 | `Run-ReportOnly.cmd` | Existing-profile test with `-ReportOnly` |
 | `Run-ApplyRemovals.cmd` | Existing-profile test with speed-ranked `ALL` / `TOP N` retention (default `TOP 3`) and controlled removal after `YES` |
 
-The normal launcher asks for the save count only after the test. It first shows the confirmed servers sorted by measured download speed, fastest first. Press Enter to keep the default `3`, or enter a whole number from 0 through 20; `0` adds no profiles. An invalid value falls back to the default. The launcher passes `-AddBestVpnCount -1` to request this prompt. Direct script runs that pass `-AddBestVpnCount 0`-`20` do not prompt, so scheduled and other non-interactive runs keep their existing behavior.
+The normal launcher asks for the save count only after the test. It first shows the confirmed servers sorted by measured download speed, fastest first (or by `SelectionScore` in `Clean` / `BalancedClean` modes). Because it passes `-PromptIpQuality`, it also asks whether to run the opt-in exit-IP quality check before the save-count prompt; Enter means no. Press Enter at the count prompt to keep the default `3`, or enter a whole number from 0 through 20; `0` adds no profiles. An invalid value falls back to the default. The launcher passes `-AddBestVpnCount -1` to request this prompt. Direct script runs that pass `-AddBestVpnCount 0`-`20` do not prompt, so scheduled and other non-interactive runs keep their existing behavior.
 
 The normal launcher also uses a fixed source fallback order. A valid clipboard list is authoritative and no network list is fetched. If the clipboard is empty or unusable, the script tries the primary `-Url` source, then the supplementary VPN Gate source, then the final plain host list, stopping at the first source that returns servers. The interactive `V` / `C` / `H` / `Q` prompt appears only if all of those sources fail.
 
@@ -177,11 +188,13 @@ All files are written next to the script unless `-OutputCsv` is supplied. Timest
 | File | Columns | When |
 |---|---:|---|
 | `sstp_server_list_<ts>.csv` | 8 | Normal run, after port filter/sort/Priority, before `MaxServers` |
-| `sstp_test_results_<ts>.csv` | 43 | End of the new-server run |
-| `sstp_existing_profile_check_<ts>.csv` | 45 | End of the existing-profile phase |
+| `sstp_test_results_<ts>.csv` | 61 | End of the new-server run |
+| `sstp_existing_profile_check_<ts>.csv` | 63 | End of the existing-profile phase |
 | `sstp_existing_profiles_<ts>.csv` | 7 | `-ListExisting` |
 
-The exact column names and order are part of the compatibility contract. See [docs/SPECIFICATION.md](docs/SPECIFICATION.md#9-ranking-profile-creation-and-csv-schemas).
+The exact column names and order are part of the compatibility contract. In
+v16.8.0 the 18 exit-IP quality and leak columns (`ExitIp` through `DnsLeakStatus`) are appended after the previous columns, so existing
+column positions do not move. See [docs/SPECIFICATION.md](docs/SPECIFICATION.md#9-ranking-profile-creation-and-csv-schemas).
 
 New Windows profiles are named `<country> - <server host>`; non-443 endpoints keep the `-p<port>` suffix. If the source provides no country, the prefix is `Unknown`.
 
@@ -213,6 +226,13 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 
 # Rank working profiles by measured speed; press Enter for TOP 3 or type ALL/TOP N.
 .\Test-FreeSstpServers_v16_1.ps1 -VerifyExisting -KeepBestExisting
+
+# Also evaluate exit-IP purity (Basic provider, no key) and rank by speed + purity.
+.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -RankMode BalancedClean
+
+# IPQS provider with your own key, plus IPv6/DNS leak checks.
+$env:SSTP_IPQS_API_KEY = '<your key>'
+.\Test-FreeSstpServers_v16_1.ps1 -UseClipboard -PortMode Non443 -MaxServers 30 -IpQualityCheck -IpQualityProvider IPQS -LeakCheck
 ```
 
 > The default final fallback list publishes only port-443 endpoints. If `-PortMode Non443` would discard all of them, the script asks for confirmation before continuing with port 443 for that last-resort run.
@@ -231,7 +251,14 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 | `-ConnectTimeoutSec` | `150` | Maximum time for one SSTP dial |
 | `-SpeedSamples` | `1` | Download samples per server (1–5) |
 | `-SpeedDownloadBytes` | `10000000` | Bytes requested per sample |
-| `-RankMode` | `Balanced` | `Speed`, `Balanced` (70/30), or `Latency` |
+| `-RankMode` | `Balanced` | `Speed`, `Balanced` (70/30), `Latency`, `Clean` (purity only), or `BalancedClean` (50% speed, 20% latency, 30% purity) |
+| `-IpQualityCheck` | off | Evaluate exit-IP purity for confirmed servers; opt-in only |
+| `-IpQualityProvider` | `Basic` | `Basic` (no key) or `IPQS` (your own key in `SSTP_IPQS_API_KEY`) |
+| `-IpQualityTopN` | `10` | Check only the top N confirmed servers |
+| `-MinPurityScore` | `0` | Warn/filter below this purity score at final selection; `0` disables |
+| `-LeakCheck` | off | Check IPv6 and DNS leaks while each tunnel is connected |
+| `-IpQualityCacheHours` | `24` | Local cache lifetime for exit-IP quality results |
+| `-PromptIpQuality` | off | Ask after the results whether to run the IP-quality check (used by launchers) |
 | `-AddBestVpnCount` | `3` | Number of fastest confirmed servers to install; `0` disables, `-1` asks after the download results. The normal launchers use `-1`. |
 | `-VerifyExisting` | off | Standalone existing-profile verification |
 | `-KeepBestExisting` | off | With `-VerifyExisting`, rank working profiles by speed and keep `TOP 3` by default (`ALL` / `TOP N` available) |
@@ -241,7 +268,7 @@ New Windows profiles are named `<country> - <server host>`; non-443 endpoints ke
 | `-ExistingRemovalMode` | `Balanced` | `Balanced` or `Conservative` |
 | `-Help` | off | Show help and exit |
 
-All 42 parameters, their ranges, defaults, and validation rules are documented in [docs/SPECIFICATION.md](docs/SPECIFICATION.md#5-command-line-interface).
+All 49 parameters, their ranges, defaults, and validation rules are documented in [docs/SPECIFICATION.md](docs/SPECIFICATION.md#5-command-line-interface).
 
 ## Limitations and privacy
 
@@ -250,7 +277,9 @@ All 42 parameters, their ranges, defaults, and validation rules are documented i
 - **Measurements are point-in-time.** Speed and latency are observed during this run, not guaranteed long-term values. A single sample can be noisy; use `-SpeedSamples 2` or `3` when speed-ranked retention will decide which profiles to keep.
 - **One VPN at a time.** Do not run two instances of the tool concurrently.
 - **Default credentials.** `-Username` and `-Password` default to `vpn` / `vpn`, the public test credentials used by VPN Gate. Change them if your provider requires different credentials. Credentials are stored in the per-user RAS phonebook for profiles the tool creates; they are never written to CSV files.
-- **Network endpoints contacted.** The tool may contact the configured server-list sources, `r.jina.ai` (readable-text mirror), `api.ipify.org`, `checkip.amazonaws.com`, `icanhazip.com`, `ifconfig.me`, `ident.me`, `api64.ipify.org`, `speed.cloudflare.com`, Google connectivity endpoints, Microsoft connectivity endpoints, and `example.com`. See [SECURITY.md](SECURITY.md).
+- **Network endpoints contacted.** The tool may contact the configured server-list sources, `r.jina.ai` (readable-text mirror), `api.ipify.org`, `checkip.amazonaws.com`, `icanhazip.com`, `ifconfig.me`, `ident.me`, `api64.ipify.org`, `speed.cloudflare.com`, Google connectivity endpoints, Microsoft connectivity endpoints, and `example.com`. Only with `-IpQualityCheck` (or an explicit yes to `-PromptIpQuality`) does it also contact the selected reputation provider (`Basic`: ip-api.com over HTTP; `IPQS`: IPQualityScore over HTTPS) with the VPN **exit** IP address — never your real baseline IP. See [SECURITY.md](SECURITY.md).
+- **Purity is relative.** Most free SSTP exits are known VPN/datacenter addresses, so low purity scores are common. The score helps compare servers; it is not a safety guarantee and never, by itself, deletes an existing profile. Insufficient evidence is reported as `INCONCLUSIVE`, not as safe.
+- **Leak statuses are observations, not guarantees.** DNS status compares the configured IPv4 resolvers seen at baseline with those visible while the tunnel is connected; a shared address is reported as `DNS_LEAK_SUSPECTED` even when traffic may still use the tunnel, and a missing resolver list is `UNKNOWN`. `NO_BASELINE_IPV6` and `NO_BASELINE_RESOLVER_SEEN` do not prove the absence of a leak, and WebRTC leaks are outside the scope of a PowerShell test.
 - **No warranty.** Use at your own risk and only with authorization on the machine you are testing.
 
 ## Repository layout
@@ -258,6 +287,9 @@ All 42 parameters, their ranges, defaults, and validation rules are documented i
 ```text
 .
 ├── Test-FreeSstpServers_v16_1.ps1   Reference implementation
+├── gui/                             Optional WPF graphical interface
+├── tests/                           Pester tests (pure helpers, mocked providers)
+├── .github/workflows/ci.yml         PSScriptAnalyzer + Pester on Windows
 ├── Run-Normal.cmd                   Elevated normal-run launcher
 ├── Run-ListExisting.cmd             Elevated inventory launcher
 ├── Run-ReportOnly.cmd               Elevated report-only launcher

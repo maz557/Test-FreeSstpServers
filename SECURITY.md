@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 16.1.x | Yes |
+| 16.8.x | Yes |
+| 16.5.x | Yes |
 | 16.0.x | No |
 | 17.x | Out of scope for this repository |
 
@@ -66,6 +67,27 @@ in the reference implementation), which reduces argument-injection risk. Profile
 names are sanitized before use. Do not replace this with shell string
 concatenation.
 
+### Exit-IP quality providers (opt-in)
+
+- The purity check is off by default. With `-IpQualityCheck` (or an
+  explicit yes at the `-PromptIpQuality` / launcher prompt), only the VPN
+  **exit** IP address is sent to the selected reputation provider
+  (`Basic`: ip-api.com over HTTP; `IPQS`: IPQualityScore over HTTPS). Your
+  real baseline IP is never sent.
+- The IPQS API key belongs to the user and is read from the
+  `SSTP_IPQS_API_KEY` environment variable, or prompted hidden once per
+  session when the variable is absent. The key is scrubbed from error
+  evidence and must never be written to CSV files, logs, or the command line.
+  The repository ships no shared key.
+- Provider responses are untrusted input: they are parsed as data, never
+  executed, and a failed or incomplete response yields `INCONCLUSIVE`,
+  not a clean verdict.
+- A purity score is a relative reputation signal. It does not make a free
+  VPN operator trustworthy, and a low score alone never deletes a profile.
+- Quality results are cached locally next to the script with a hashed key
+  and an expiry (`-IpQualityCacheHours`). Delete the cache file to forget
+  them.
+
 ### CSV and log privacy
 
 Result files can contain public IP addresses, server addresses, and VPN profile
@@ -82,6 +104,10 @@ Depending on the selected mode, the tool may contact:
   `ifconfig.me`, `ident.me`, and `api64.ipify.org` for public-IP discovery.
 - `speed.cloudflare.com` for download measurements.
 - Google, Microsoft, and `example.com` connectivity endpoints.
+- Only with `-IpQualityCheck` or an explicit yes to
+  `-PromptIpQuality`: the selected exit-IP reputation provider (ip-api.com
+  over HTTP for `Basic`, IPQualityScore over HTTPS for `IPQS`), receiving
+  the VPN exit IP address only.
 
 All requests are outbound HTTPS/HTTP requests. No telemetry is sent to the
 project maintainer.
